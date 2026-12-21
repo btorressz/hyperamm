@@ -1,16 +1,103 @@
 # HyperAMM — Codebase & Repository Guide
 
-> **Developer orientation — Phase 18.7F and Audit 4.0H-D.** Start with the *Current implementation map* below. The November 11 Phases 15–16 source map and the older Phase 1–15 and October audit notes describe those earlier releases. The [Phase 18.7 acceptance matrix](docs/PHASE18_7_ACCEPTANCE_MATRIX.md) tracks the remaining gates.
+> **Current developer orientation — December 21, 2026, through merged Phase 19.0 / PR #110.** Start with the latest architecture and recovery maps below. The original Phase 17–18.7 and older dated source maps are preserved for engineering history. See the [Phase 19 architecture](docs/PHASE19_ARCHITECTURE.md), [Audit 4.0](AUDIT_REPORT_4.0.md), and [Phase 18.7 acceptance matrix](docs/PHASE18_7_ACCEPTANCE_MATRIX.md) for scope and remaining gates.
 
 **Purpose.** This is a code navigation and dependency guide: what the directories/files do, which code calls which domain, what information crosses each boundary, how to run or test it, and where changes belong. For project history see [README](README.md), [Summary](Summary.md), [Architecture](docs/ARCHITECTURE.md) and [Roadmap](docs/ROADMAP.md).
 
-**System identity.** HyperAMM is a *virtual AMM quote compiler for Hyperliquid's central limit order book (CLOB)*, **not** a deployed/custodial AMM pool. The mathematical constant-product/concentrated curve proposes order-book liquidity. **PAPER** is the default; **guarded Hyperliquid TESTNET** is optional. There is **no mainnet/custody/withdrawal/bridging capability**. Supported deployment is loopback, single operator, one backend worker—not a public SaaS or remotely exposed trading service.
+**System identity.** HyperAMM is a *noncustodial virtual AMM quote compiler for Hyperliquid's central limit order book (CLOB)*, **not** a deployed AMM pool. Existing constant-product/concentrated virtual curves propose order-book liquidity. **PAPER** is the default; the guarded Hyperliquid **TESTNET execution adapter is currently fail-closed**, pending qualified same-network operational evidence, recovery and separately authorized venue testing. There is **no mainnet/custody/withdrawal/bridging capability**. Supported deployment remains loopback, one trusted operator, one research executor—not public multi-tenant SaaS.
 
-## Current implementation map — Phases 17–18.7
+
+## Current implementation map — merged Phase 18.7F, Audit 4.0H-A–D, Phase 19.0
+
+**Repository cutoff:** reviewed `main` through merged [PR #110](https://github.com/btorressz/hyperamm/pull/110), December 21, 2026, following the complete Audit 4.0 hardening series. This section is the *current* developer entry point. Older source maps below are retained as historically dated references and do not supersede these boundaries.
+
+### Implementation state and trust domains
+
+| Domain | Implemented capability | Strict limitation |
+| --- | --- | --- |
+| Operational AMM | One operational market; virtual constant-product or concentrated quotes, six supervisory agents, RiskFirewall, FinalQuoteAuthorization, OrderManager and local PAPER | Qualified Mainnet data and synthetic DEMO are **not** qualified same-network signed TESTNET evidence. Signed TESTNET is blocked; no Mainnet or HIP-3 signed execution is certified. |
+| Market Explorer | Read-only, network/DEX-qualified Hyperliquid Core and HIP-3 perpetual discovery, selected mark, hourly funding, previous-day reference, volume and OI | Up to 64 namespaces, 4,096 catalog records and 13 selected/visible summary keys. Listing is not execution eligibility; not every published perpetual is guaranteed current or available. |
+| Generalized and asset-aware PAPER | One eligible qualified Core/HIP-3 instrument per run; synthetic hypothetical scenarios; existing two AMMs, simulation worker, optional collateral/margin study and policy constraints | No automatic observed mark insertion, actual venue fills, same-DEX capital pooling, or universal all-perp executable AMM. |
+| Native observation and portfolio research | Independent read-only BTC/ETH/SOL public SDK streams; Phase 17 isolated shared-capital BTC/ETH/SOL PAPER portfolio and stress | Not universal HIP-3 live observation or real multi-market portfolio execution. |
+| Observational agents | Three additional read-only research agents: Market Eligibility, Funding/Basis, Quote Economics | Distinct from six supervisory agents; none can authorize orders, override risk or permit unsupported PAPER. |
+| Phase 19.0 | Passive versioned recovery contracts, architecture/threat model and local storage decision record | No durable journal writer, receipt restore, migrations, startup recovery gate, frontend recovery UI or automatic replay. Phase 19.1–19.5 remains future work. |
+
+```text
+OPERATIONAL:    DEMO or Mainnet LIVE source -> StrategyConfig -> AMM / QuoteEngine
+                -> six supervisors -> RiskFirewall -> FinalQuoteAuthorization
+                -> OrderManager -> local PAPER / blocked guarded TESTNET
+PUBLIC DATA:    official Hyperliquid Info -> Core/HIP-3 identity + catalog
+                -> observed summaries / risk metadata / read-only advisories
+PAPER RESEARCH: qualified catalog + explicit synthetic scenario
+                -> bounded off-loop preflight -> one SimulationExecutor
+                -> existing simulated fills, accounting, receipts, display
+NATIVE:         BTC/ETH/SOL read-only WS/REST -> independent history
+                -> Phase 17 BTC/ETH/SOL portfolio PAPER and stress
+PHASE 19.0:     passive Pydantic recovery contracts and design only;
+                no active persistence, restore or new execution permission
+```
+
+Source timestamps and local receipt timestamps have different meanings. Public mark/oracle/funding are **observations**, not executable bids/asks or guaranteed universal USD quote units. PAPER prices, fills, reference curves and funding may be explicitly hypothetical. A SHA-256 content fingerprint is not exchange authentication, proof of data rights or trading authorization.
+
+### Audit 4.0H source changes — read these before changing runtime/data owners
+
+| Merged milestone | Relevant source files | Correct behavior / acceptance boundary |
+| --- | --- | --- |
+| [H-A · PR #106](https://github.com/btorressz/hyperamm/pull/106), A4-005/007/010 | [`api/market_universe.py`](backend/app/api/market_universe.py), [`simulation/executor.py`](backend/app/simulation/executor.py), [`GeneralizedPaper.tsx`](frontend/src/components/simulation/GeneralizedPaper.tsx), [`App.tsx`](frontend/src/App.tsx), [`Markets.tsx`](frontend/src/pages/Markets.tsx), [`Risk.tsx`](frontend/src/pages/Risk.tsx) | Off-event-loop bounded Generalized PAPER preflight; completed PAPER remains historical after catalog/admission expiry; old terminal state marked stale, Start/Resume gated, emergency Kill still accessible. [Local evidence](docs/AUDIT4_HA_ACCEPTANCE.md). |
+| [H-B · PR #107](https://github.com/btorressz/hyperamm/pull/107), A4-001/002/011 | [`config.py`](backend/app/config.py), [`runtime.py`](backend/app/runtime.py), [`execution/hyperliquid.py`](backend/app/execution/hyperliquid.py), [`execution/venue_inventory.py`](backend/app/execution/venue_inventory.py) | DEMO/Mainnet operational evidence cannot authorize TESTNET, whole-account unknown venue inventory quarantines issuance even with empty local orders, private SDK partial initialization/shutdown owns resources. **Unsigned tests only; no signed readiness.** [Evidence](docs/AUDIT4_HB_ACCEPTANCE.md). |
+| [H-C · PR #108](https://github.com/btorressz/hyperamm/pull/108), A4-003/004/008 | [`market_data/live_streams.py`](backend/app/market_data/live_streams.py), [`market_data/provider_budget.py`](backend/app/market_data/provider_budget.py), [`market_data/hyperliquid.py`](backend/app/market_data/hyperliquid.py), [`main.py`](backend/app/main.py) | Scoped native component recovery without retiring healthy sibling markets, shared weighted Hyperliquid REST admission and backoff, bounded operational callback ingress/wakeups. Gaps fail closed. [Evidence](docs/AUDIT4_HC_ACCEPTANCE.md). |
+| [H-D · PR #109](https://github.com/btorressz/hyperamm/pull/109), A4-006/009 | [`market_data/public_perp_financials.py`](backend/app/market_data/public_perp_financials.py), [`market_data/market_summaries.py`](backend/app/market_data/market_summaries.py), [`market_data/advisory_market_observations.py`](backend/app/market_data/advisory_market_observations.py), [`agents/funding_basis.py`](backend/app/agents/funding_basis.py), [`MarketExplorer.tsx`](frontend/src/components/markets/MarketExplorer.tsx) | Same inclusive ±0.005 official hourly funding bound, quote/collateral compatibility and honest Funding/Basis confidence; selected off-page Explorer Details renders correctly bound mark and hourly funding. [Evidence](docs/AUDIT4_HD_ACCEPTANCE.md). |
+
+**Provider budget:** `backend/app/market_data/provider_budget.py` is the shared FastAPI-lifespan weighted request coordinator: by default `HYPERLIQUID_REST_WEIGHT_PER_MINUTE=900` in a rolling minute (config accepts 60–1,150), below the provider's documented 1,200 weight/minute **per public IP**. It covers application-owned public REST pathways, with request weights, priority/headroom, deadlines and shared 429 cooldown. It cannot cap unrelated processes on the same IP; WebSocket policy is separate. Reuse this owner, do not add independent per-feature provider throttlers or assume valid cached evidence is eternal.
+
+**Explorer limits:** Qualified identity includes network, DEX namespace, source coin, market ordinal, catalog generation/fingerprint, listing and precision. A November 2026 audit snapshot observed 570 records, 354 listed perpetuals and 11 namespaces (Core plus 10 DEXs); this is **historical**, not guaranteed continuously current support. The observed full TESTNET discovery inventory exceeded the 64-namespace guard. The public summary batch is capped at 13 including an off-page selected market; source clock is local server receipt, not independently verified exchange event time.
+
+### Phase 19.0 recovery architecture and future implementation seams
+
+[Phase 19.0 / PR #110](https://github.com/btorressz/hyperamm/pull/110) merged December 21, 2026, **architecture-only**. Do not mistake the following interfaces for installed recovery services.
+
+| Owner | Current responsibility | Planned use (not active yet) |
+| --- | --- | --- |
+| [`backend/app/recovery/contracts.py`](backend/app/recovery/contracts.py), [`__init__.py`](backend/app/recovery/__init__.py) | Passive immutable/strict Pydantic models for versioned research transitions, accepted-result pointers, venue-intent transitions and journal manifest integrity; no runtime imports or side effects | Future writer/readback validator and recovery state-machine contracts, never order authority on their own. |
+| [`docs/PHASE19_ARCHITECTURE.md`](docs/PHASE19_ARCHITECTURE.md) | Owner mapping, trust classes, crash windows, security boundaries, legal transitions, invariant matrix and 19.1–19.5 handoff | Implementation specification, **not** proof that jobs or orders survive restart. |
+| [`docs/PHASE19_STORAGE_DECISION.md`](docs/PHASE19_STORAGE_DECISION.md) | Provisional proposal: local transactional SQLite WAL journal alongside owner-only POSIX immutable evidence vault | Decision subject to local filesystem, fsync, locking, migration, rollback, backup and crash/fault acceptance. SQLite is **not** installed or wired by 19.0. |
+| [`backend/app/simulation/executor.py`](backend/app/simulation/executor.py), [`backend/app/api/simulation.py`](backend/app/api/simulation.py), [`api/market_universe.py`](backend/app/api/market_universe.py) | One lifespan-owned worker, bounded separate preflight, source rechecks and in-memory result processing | 19.1 commits validated immutable receipts; HTTP disconnect is **not** worker cancellation; no auto-rerun on startup. |
+| [`backend/app/research_replay/storage.py`](backend/app/research_replay/storage.py), [`api/historical_replay.py`](backend/app/api/historical_replay.py) | Owner-only bounded POSIX datasets, locks, atomic no-clobber writes and canonical readback | 19.1/19.3 add durable result pointers, dataset manifests, migrations and integrity checks while preserving source rights/limitations. |
+| [`backend/app/execution/order_manager.py`](backend/app/execution/order_manager.py), [`execution/hyperliquid.py`](backend/app/execution/hyperliquid.py), [`execution/venue_inventory.py`](backend/app/execution/venue_inventory.py) | In-session intent and H-B unsigned inventory quarantine; unmatched historical fills still cannot be fully recovered after restart | 19.2 proposes transactional MAY_HAVE_SENT/CANCEL_MAY_HAVE_SENT fences and account-authoritative reconciliation. Uncertain sends cannot be blindly retried. |
+| [`backend/app/accounting/`](backend/app/accounting/), [`backend/app/portfolio_research/`](backend/app/portfolio_research/) | Deterministic PAPER ledgers, source/fingerprint-bound portfolio results | Future read-only rebuild and receipt verification, **not** persistent real exchange balances or automatically reconstructed order authority. |
+| [`backend/app/main.py`](backend/app/main.py), [`runtime.py`](backend/app/runtime.py), [`frontend/src/pages/Settings.tsx`](frontend/src/pages/Settings.tsx), [`Logs.tsx`](frontend/src/pages/Logs.tsx) | One app lifespan/shutdown and current-session operator views | 19.4 startup/upgrade/backup procedures and recovery UI after data integrity has been accepted. No recovery panel in 19.0. |
+| [`backend/tests/test_phase190_contracts.py`](backend/tests/test_phase190_contracts.py) | 50 focused state-contract tests reported by PR #110 | 19.5 requires subprocess crash/fault and full backend/frontend/browser regression. |
+
+The data classes are: **(1)** authoritative intent and uncertainty evidence; **(2)** immutable accepted historical research result; **(3)** admitted local historical dataset; **(4)** operational finance/account state requiring independent reconciliation; **(5)** disposable caches/UI/Redis. Redis and the terminal history are **not authoritative durable journals**. Persisted `COMPLETED` must only follow immutable receipt commit and readback; an interrupted worker remains interrupted/unverifiable, never silently successful. A journal must record `MAY_HAVE_SENT` before an external call, but this cannot guarantee **exactly-once venue effects**. A local hash does not authenticate an exchange or confer licensing rights.
+
+**Phase 19.1:** durable completed PAPER/Replay/portfolio receipts with restart-safe historical readback. **Phase 19.2:** intent/quarantine journal under unsigned fixtures. **Phase 19.3:** historical vault manifests and integrity/migrations. **Phase 19.4:** deployment, controlled upgrade, backups, restore/status presentation. **Phase 19.5:** process-kill, corruption, failure and rollback acceptance. No Phase 19.1–19.5 implementation has yet been merged at this review cutoff. Signed venue acceptance is separately authorized later, not part of Phase 19.0.
+
+### Source navigation for the next developer
+
+| Want to change | First inspect |
+| --- | --- |
+| Operational runtime / single lifespan | [`backend/app/main.py`](backend/app/main.py), [`runtime.py`](backend/app/runtime.py), [`config.py`](backend/app/config.py), [`deployment.py`](backend/app/deployment.py). |
+| Public provider budget and active data sources | [`market_data/provider_budget.py`](backend/app/market_data/provider_budget.py), [`market_data/live_streams.py`](backend/app/market_data/live_streams.py), [`market_data/hyperliquid.py`](backend/app/market_data/hyperliquid.py), [`market_data/market_universe_discovery.py`](backend/app/market_data/market_universe_discovery.py), [`market_data/market_summaries.py`](backend/app/market_data/market_summaries.py). |
+| Core/HIP-3 identity, risk and financial observation | [`market_data/market_universe_contracts.py`](backend/app/market_data/market_universe_contracts.py), [`market_data/public_perp_financials.py`](backend/app/market_data/public_perp_financials.py), [`market_data/market_risk_metadata.py`](backend/app/market_data/market_risk_metadata.py), [`risk/market_risk_engine.py`](backend/app/risk/market_risk_engine.py). |
+| Research engines and single-worker admission | [`simulation/executor.py`](backend/app/simulation/executor.py), [`simulation/generalized_market_profiles.py`](backend/app/simulation/generalized_market_profiles.py), [`portfolio_research/`](backend/app/portfolio_research/), [`research_replay/`](backend/app/research_replay/). |
+| Order uncertainty, account inventory and safety | [`execution/order_manager.py`](backend/app/execution/order_manager.py), [`execution/venue_inventory.py`](backend/app/execution/venue_inventory.py), [`execution/hyperliquid.py`](backend/app/execution/hyperliquid.py), [`risk/authorization.py`](backend/app/risk/authorization.py). |
+| Agent authority and source-bound advisories | [`agents/supervisor.py`](backend/app/agents/supervisor.py), [`agents/advisory_coordinator.py`](backend/app/agents/advisory_coordinator.py), [`agents/funding_basis.py`](backend/app/agents/funding_basis.py), [`agents/market_eligibility.py`](backend/app/agents/market_eligibility.py), [`agents/quote_economics.py`](backend/app/agents/quote_economics.py). |
+| React freshness, Explorer and PAPER results | [`frontend/src/App.tsx`](frontend/src/App.tsx), [`pages/Markets.tsx`](frontend/src/pages/Markets.tsx), [`pages/Risk.tsx`](frontend/src/pages/Risk.tsx), [`components/markets/MarketExplorer.tsx`](frontend/src/components/markets/MarketExplorer.tsx), [`components/simulation/GeneralizedPaper.tsx`](frontend/src/components/simulation/GeneralizedPaper.tsx), [`hooks/useMarketSummaries.ts`](frontend/src/hooks/useMarketSummaries.ts). |
+| Recovery design and contract tests | [`recovery/contracts.py`](backend/app/recovery/contracts.py), [`test_phase190_contracts.py`](backend/tests/test_phase190_contracts.py), [`docs/PHASE19_ARCHITECTURE.md`](docs/PHASE19_ARCHITECTURE.md). |
+
+### Acceptance truth and outstanding gates
+
+The [Phase 18.7F acceptance](docs/PHASE18_7_FINAL_ACCEPTANCE.md) was **PASS only for bounded single-operator loopback DEMO/PAPER on Linux/Chromium**, not live trading. The original [Audit 4.0](AUDIT_REPORT_4.0.md) recorded 11 findings. H-A/H-B/H-C/H-D describe targeted **local/fixture** remediations; the latest [H-D report](docs/AUDIT4_HD_ACCEPTANCE.md) records **4,122 backend tests, 952 frontend tests, Chromium checks and 38 standard + 18 asset-aware controlled PAPER pairs with unchanged financial evidence**, plus native BTC/ETH/SOL portfolio digest parity. The merged 19.0 PR reports **50 targeted contract tests and successful Python compilation only**, not a new full suite run. These are recorded historical PR results, **not re-executed by this documentation update**.
+
+Still pending: durable job/receipt storage and restore, account-order journal/reconciliation after process crash, real signed TESTNET source and venue acceptance, sustained official provider soak, historical source authenticity/licensing, PR #100 aggregate SHA reproduction, Firefox/WebKit/native OS/mobile and manual VoiceOver/NVDA verification. No broader production or institutional deployment readiness is asserted. Use [roadmap](docs/ROADMAP.md), [release runbook](docs/PHASE18_RELEASE_RUNBOOK.md) and [H-A](docs/AUDIT4_HA_ACCEPTANCE.md) / [H-B](docs/AUDIT4_HB_ACCEPTANCE.md) / [H-C](docs/AUDIT4_HC_ACCEPTANCE.md) / [H-D](docs/AUDIT4_HD_ACCEPTANCE.md) as the owning evidence.
+
+---
+
+## Historical source map — Phases 17–18.7 (pre-Audit 4.0 hardening)
 
 The release candidate uses merged baseline `dd9e1488e027061a42cffd77e0761f8461de7226`. Phase 18.6A–E introduced the research workspaces and Phase 18.6H added public Core/HIP-3 market summaries and the expanded Starter/Pro/Institutional presentation. Phase 18.7A–C verified controlled cross-market parity and bounded provider behavior. [Phase 18.6 implementation acceptance](docs/PHASE18_6_IMPLEMENTATION_ACCEPTANCE.md) · [18.6H hardening acceptance](docs/PHASE18_6_HARDENING_ACCEPTANCE.md) · [18.7A–C evidence](docs/PHASE18_7ABC_ACCEPTANCE.md)
 
-This section is the **current developer entry point**; the November 11 Phases 15–16 map and historical addenda below are preserved for code history and are not authoritative about today's latest PR, route count or phase readiness. Earlier statements of future work must be read in their dated context.
+**Historical source map:** the Phase 17–18.7 baseline below is retained as an engineering snapshot. Its former present-tense language, source/route scope and original test counts describe that stage; consult the *current implementation map above* for H-A–D, Phase 19.0 and the latest readiness boundaries.
 
 ### Current responsibility and authority boundaries
 
