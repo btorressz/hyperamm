@@ -1,33 +1,49 @@
 # Changelog
 
-All notable merged changes to **HyperAMM** are documented here, in reverse chronological order. This is a retrospective change history, not a declaration that all features are production-ready.
+All notable merged changes to **HyperAMM** are documented here in reverse chronological order. Entries describe the scope accepted at the time, **not** blanket production, live trading, exchange-data licensing, or cross-platform readiness.
 
-The original changelog includes the first 60 merged PRs and historical milestone entries; this document has since been updated with subsequent development through **PR #83, merged 2026-11-14 UTC**. Dates are **GitHub merge/commit dates in UTC**, which can differ by a day from U.S. Pacific local dates. Historical `Unreleased` milestone headings below have not all been relabeled as formal releases. Items under **Added**, **Changed**, **Fixed**, **Security**, **Tests**, and **Docs** describe work at that point in history; later entries may supersede earlier behavior.
+**Latest verified merged milestone:** [PR #110](https://github.com/btorressz/hyperamm/pull/110) — Phase 19.0, merged **2026-12-21 (UTC)**. Phase 19.0 adds **architecture and passive validation contracts only**; active durable research persistence, restart recovery, account intent journaling, SQLite migrations, signed TESTNET and production deployment remain **unimplemented/unaccepted**. The bounded loopback DEMO/PAPER release candidate passed scoped Phase 18.7F acceptance; all 11 original Audit 4.0 findings received local/fixture remediation in H-A–H-D, without certifying signed venue execution.
 
-## Unreleased — Audit 4.0H-D observed funding and market details
+Dates below use **GitHub merge dates (UTC)**, which can differ from U.S. Pacific local dates. Test numbers refer to the linked PR's reported execution, not to checks rerun by this changelog update. Older headings historically used “Unreleased” despite merged PRs; dates and links are now supplied where the corresponding merged PR could be verified. Retained historical snapshots and their then-current rollout claims may be superseded by later entries.
+
+## 2026-12-21 — Phase 19.0 durable-state architecture and contracts ([PR #110](https://github.com/btorressz/hyperamm/pull/110))
+
+- **Architecture and threat model:** Add [Phase 19 architecture](docs/PHASE19_ARCHITECTURE.md) describing authoritative order intent versus immutable research evidence versus ephemeral caches, legal job/venue transitions, cancellation and crash windows, recovery invariants, retention, privilege/secret boundaries, and the Phase 19.1–19.5 implementation handoff.
+- **Storage decision (provisional):** Document the proposed local SQLite WAL journal and reuse of the existing owner-only POSIX historical vault in [Phase 19 storage decision](docs/PHASE19_STORAGE_DECISION.md). Selection depends on future disk/locking/fsync, migration, backup and fault-injection verification; no database or writer is enabled.
+- **Passive contracts:** Add strict, frozen, versioned Pydantic research job, accepted receipt, venue intent and journal manifest models in `backend/app/recovery/contracts.py` without registering them in running services. Add deterministic legal/illegal transition and malicious-evidence tests in `backend/tests/test_phase190_contracts.py` and a roadmap handoff.
+- **Reported checks:** 50 targeted contract tests passed; Python compilation passed. **Full backend/frontend/browser suites were not run for this architecture-only PR.** No routes, runtime persistence, frontend behavior, trading permissions or SDK operations change.
+- **Next gates:** Phase 19.1 persistent research receipts; 19.2 durable operational intent and unsigned venue recovery fixtures; 19.3 vault integrity; 19.4 deployment/backup/recovery presentation; 19.5 fault injection. Signed TESTNET, actual venue settlement/reconciliation and external deployment acceptance remain blocked.
+
+## 2026-11-24 — Audit 4.0H-D — validated public funding and selected Market Details ([PR #109](https://github.com/btorressz/hyperamm/pull/109))
 
 - Apply the Explorer's inclusive ±0.005 hourly public funding bound to Funding/Basis and require qualified relative price units before calculating basis.
 - Show current mark and hourly funding in selected Market Explorer Details, including when the card is filtered or paginated away. [H-D acceptance](docs/AUDIT4_HD_ACCEPTANCE.md)
 
-## Unreleased — Audit 4.0H-C public provider hardening
+## 2026-11-24 — Audit 4.0H-C — provider-budget and stream reliability hardening ([PR #108](https://github.com/btorressz/hyperamm/pull/108))
 
 - Repair stale native BTC, ETH and SOL components within their owned SDK generation while independently healthy siblings stay available.
 - Share a rolling Hyperliquid REST weight budget across public application owners, including SDK initialization, with coordinated HTTP 429 cooldown.
 - Bound operational LIVE callback storage and wakeups. Require a fresh snapshot after a gap. [H-C acceptance](docs/AUDIT4_HC_ACCEPTANCE.md)
 
-## Unreleased — Audit 4.0H-B TESTNET hardening
+## 2026-11-24 — Audit 4.0H-B — TESTNET provenance, account reconciliation and SDK teardown ([PR #107](https://github.com/btorressz/hyperamm/pull/107))
 
 - Reject all current operational TESTNET configurations and concrete submissions pending a qualified Testnet Core source.
 - Reconcile account-wide open orders even with empty local history. Quarantine unknown exposure and limit cancellation to retained strategy identities.
 - Retain private SDK ownership across partial initialization, cancellation and shutdown. [Unsigned acceptance](docs/AUDIT4_HB_ACCEPTANCE.md)
 
-## Unreleased — Audit 4.0H-A local hardening
+## 2026-11-23 — Audit 4.0H-A — PAPER and terminal safety hardening ([PR #106](https://github.com/btorressz/hyperamm/pull/106))
 
 - Bound Generalized PAPER preflight off the server loop and recheck the source before using the prepared scenario.
 - Retain completed PAPER output with its captured provenance after admission expires.
 - Mark historical operational evidence during terminal loss, gate Start and Resume on fresh evidence and retain the emergency Kill path. [Local acceptance](docs/AUDIT4_HA_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.7F release acceptance
+## 2026-11-23 — Independent Audit 4.0 baseline ([PR #105](https://github.com/btorressz/hyperamm/pull/105))
+
+- Publish [AUDIT_REPORT_4.0.md](AUDIT_REPORT_4.0.md), reviewing Phase 18.7F frozen main `ea1a87321bfd5f22dd375bbc6ca203cc9b41948e` across market discovery, official public observations, AMM/PAPER economics, risk/authority, agents, transport, lifecycle and browser accessibility.
+- Record **11 findings**: A4-001/002 HIGH; A4-003/004/005/006/007/008/010/011 MEDIUM; A4-009 LOW. The decision was **hold scoped local release for focused hardening**, while loopback DEMO/PAPER remained usable for controlled research. Audit findings are historical evidence, not a declaration that fixes had already landed.
+- Report actual point-in-time public Mainnet observations for Core BTC/ETH/SOL/DOGE and HIP-3 examples, with explicit local receipt-time and quote-denomination limits. Signed TESTNET and production execution were not exercised. Subsequent merged remediation is recorded in H-A–H-D above; a passed local fixture does not certify signed venue safety.
+
+## 2026-11-23 — Phase 18.7F — bounded local release-candidate acceptance ([PR #104](https://github.com/btorressz/hyperamm/pull/104))
 
 - Reproduce the 56 controlled PAPER pairs and the published native financial digest. Preserve the exact PR #100 aggregate hash attestation gap.
 - Verify the loopback release candidate, official Mainnet observations, native read-only reconnect, physical Redis and the Linux Chromium workflow with individual external rollout gates.
@@ -49,7 +65,11 @@ Merged in [PR #102](https://github.com/btorressz/hyperamm/pull/102) at `4d444b60
 - Exercise Core/HIP-3 source binding, native and Generalized PAPER compatibility, acquisition bounds, and provider failure and lifecycle behavior.
 - Record official Mainnet and Testnet provider results, the retained 64-namespace Testnet policy and the outstanding exact PR #100 digest reproduction gate. [Phase 18.7A–C evidence](docs/PHASE18_7ABC_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.6H market research hardening
+## 2026-11-21 — Backend and architecture guide refresh ([PR #101](https://github.com/btorressz/hyperamm/pull/101))
+
+- Update [CODEBASE.md](CODEBASE.md) for merged Phase 18.6H, including Core/HIP-3 public observations, agent and risk authority, simulation/portfolio ownership, read-only versus operational market boundaries and file-navigation/acceptance references. Documentation only; no new market, worker, authorization or trading capability.
+
+## 2026-11-20 — Phase 18.6H — official public market summaries and research UX ([PR #100](https://github.com/btorressz/hyperamm/pull/100))
 
 - Show public Core and HIP-3 mark price, hourly funding, previous-day comparison, notional volume, open interest and source freshness in Market Explorer. Cache scoped context requests by catalog generation and DEX.
 - Add page-scoped sorting, observed context beside Starter’s synthetic PAPER inputs, a segmented workspace mode selector, and Pro and Institutional overviews.
@@ -63,92 +83,92 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - Add Starter guidance, Pro navigation and Institutional portfolio and evidence links. Preserve the existing routes, nine agents, shared PAPER workflow and operational authority.
 - Record Chromium workflows, responsive screenshots and frontend regressions in the [Phase 18.6 implementation acceptance](docs/PHASE18_6_IMPLEMENTATION_ACCEPTANCE.md).
 
-## Unreleased — Phase 18.5E–F asset-aware AMM research and acceptance
+## 2026-11-20 — Phase 18.5E–F — asset-aware AMM UI and acceptance ([PR #98](https://github.com/btorressz/hyperamm/pull/98))
 
 - Add opt-in asset-aware controls and result evidence to Simulation → Generalized PAPER. Standard PAPER remains the default.
 - Build versioned policy drafts from the active catalog and the existing Python strategy, and bind the same draft through eligibility and the local worker. Display declared family, market precision, strategy and policy fingerprints, and simulated financial outcomes.
 - Verify numerical and ledger reconciliation, authority boundaries, browser accessibility, public metadata and historical compatibility. [Phase 18.5 final acceptance](docs/PHASE18_5_FINAL_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.5B–D asset-aware Generalized PAPER
+## 2026-11-20 — Phase 18.5B–D — asset-aware AMM policy and PAPER integration ([PR #97](https://github.com/btorressz/hyperamm/pull/97))
 
 - Map explicit research controls into the existing constant-product and concentrated strategies using qualified market precision and the existing inventory, volatility, book imbalance and perpetual-context policies.
 - Add opt-in Generalized PAPER admission with policy and catalog fingerprints, conservative lot and notional checks, and the existing capital and Risk Firewall controls. Independently resolved advisory snapshots supply provenance for research declarations.
 - Verify the Phase 18.5A foundation and compare disabled-path results and final quote authorization with PR #95. [Phase 18.5B–D acceptance](docs/PHASE18_5BCD_ASSET_AMM_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.5A asset-aware AMM research foundation
+## 2026-11-20 — Phase 18.5A — asset-aware research contract foundation ([PR #96](https://github.com/btorressz/hyperamm/pull/96))
 
 - Introduce immutable `phase185a-v1` contracts for operator-declared research asset families, bounded existing-AMM parameter proposals, market-qualified policy fingerprints and fail-closed research-only assessment.
 - Reuse current constant-product and concentrated AMM models, StrategyConfig parameter semantics, Core/HIP-3 discovery, hypothetical PAPER quote unit and Phase 18.3/18.4 source bindings without changing quote engines, existing six-agent supervision, accounting or trading authorization.
 - Add focused numerical, provenance and authority tests. [Phase 18.5 architecture](docs/PHASE18_5_ASSET_AMM_ARCHITECTURE.md)
 
-## Unreleased — Phase 18.4E–F advisory research and acceptance
+## 2026-11-19 — Phase 18.4E–F — advisory research UI and acceptance ([PR #95](https://github.com/btorressz/hyperamm/pull/95))
 
 - Integrate Market Eligibility, Funding/Basis and Quote Economics with the existing Simulation workspace and the selected Core or HIP-3 market.
 - Add a bounded research snapshot endpoint and transient receipts for completed PAPER quote and synthetic funding evidence. Separate public acquisition, event and scenario clocks and retain the existing financial results and quote-authority boundaries.
 - Reconcile quote economics independently, test lifecycle and provenance failures, and compare native and Generalized PAPER evidence against PRs #92 and #94. [Phase 18.4 final acceptance](docs/PHASE18_4_FINAL_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.4B–D research advisory agents
+## 2026-11-19 — Phase 18.4B–D — three advisory research agents ([PR #94](https://github.com/btorressz/hyperamm/pull/94))
 
 - Add independently callable Market Eligibility, Funding/Basis and Quote Economics evaluators with deterministic source binding and research-only recommendations.
 - Capture public Core and HIP-3 hourly funding, mark, oracle, open interest, timestamped book midpoints and bounded historical funding through the official SDK transport. Keep current, historical and PAPER funding conventions explicit.
 - Reconcile modeled quote edge with attributed PAPER fills, fees, scheduled funding, inventory expansion, matured markouts and assumed slippage. Add snapshot expiry validation, focused adversarial coverage and the integration handoff. [Phase 18.4B–D acceptance](docs/PHASE18_4BCD_AGENTS_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.4A advisory evidence foundation
+## 2026-11-19 — Phase 18.4A — advisory source/evidence contracts ([PR #93](https://github.com/btorressz/hyperamm/pull/93))
 
 - Add versioned, immutable, source-bound contracts for Market Eligibility, Funding/Basis and Quote Economics advisories; preserve Core/HIP-3 canonical identity and explicit observed versus synthetic provenance.
 - Keep all new agent outputs separate from the existing six-agent supervisor, quote multipliers, Risk Firewall and final authorization. Reject forged authority, ambiguous evidence, unsupported READY states and claimed guaranteed quote profitability.
 - Add focused adversarial contract tests and [Phase 18.4 advisory architecture and Codex handoff](docs/PHASE18_4_ADVISORY_ARCHITECTURE.md). Native execution of tests remains an independent draft-PR acceptance gate.
 
-## Unreleased — Phase 18.3E–F collateral and margin research
+## 2026-11-19 — Phase 18.3E–F — collateral and margin research UI ([PR #92](https://github.com/btorressz/hyperamm/pull/92))
 
 - Add a versioned read-only lookup for one selected market's collateral, margin tiers, source freshness and supported PAPER configurations.
 - Extend Generalized PAPER in Simulation with optional hypothetical and source-constrained settings, stress scenarios, modeled exposure and headroom, and per-frame Risk Firewall decisions.
 - Reject stale or mismatched evidence, bound browser financial responses and keep the PAPER accounting unit distinct from observed collateral. [Phase 18.3 final acceptance](docs/PHASE18_3_FINAL_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.3B–D market-specific PAPER risk
+## 2026-11-19 — Phase 18.3B–D — market-specific risk and collateral evidence ([PR #91](https://github.com/btorressz/hyperamm/pull/91))
 
 - Resolve Core and HIP-3 collateral through public, network-qualified token metadata and capture market restrictions, margin tiers, source times, and fingerprints.
 - Add exact Decimal exposure, initial and maintenance margin, headroom, and stress calculations for explicit hypothetical or source-constrained scenarios.
 - Bind optional modeled margin to the existing local PAPER admission and Risk Firewall. Preserve full-notional ledger reservation, legacy fingerprints, and existing trading authority.
 
-## Unreleased — Phase 18.3A market-specific risk contracts
+## 2026-11-19 — Phase 18.3A — risk/collateral contracts ([PR #90](https://github.com/btorressz/hyperamm/pull/90))
 
 - Add versioned, immutable collateral/price-quote/settlement/PAPER financial-unit and margin-policy declarations, with explicit network, provenance, and strict Decimal constraints.
 - Add fail-closed market risk-readiness evidence; hypothetical margins cannot grant verified collateral, shared-capital netting, leverage or trading permissions. Preserve Phase 18.2G single-market PAPER boundaries and native BTC/ETH/SOL behavior.
 - Add focused adversarial contract tests and [Phase 18.3 architecture / Codex handoff](docs/PHASE18_3_MARKET_RISK_ARCHITECTURE.md). Full native test execution remains an independent acceptance gate.
 
-## Unreleased — Phase 18.2G final PAPER hardening
+## 2026-11-19 — Phase 18.2G — PAPER provenance and authority hardening ([PR #89](https://github.com/btorressz/hyperamm/pull/89))
 
 - Tag generalized reference inputs, consensus and agent evidence as synthetic, with scenario time separate from provider acquisition time.
 - Bind local PAPER admission to the complete discovery generation and verify expiry and generation ownership at worker start.
 - Publish typed hypothetical accounting and single-market research scope. Show fees, funding, full-notional reservation and financial limitations beside results.
 - Extend adversarial reference, accounting, refresh and concurrency tests and verify native BTC/ETH/SOL compatibility. [Phase 18.2G acceptance](docs/PHASE18_2G_FINAL_HARDENING_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.2 generalized PAPER research
+## 2026-11-19 — Phase 18.2 — Core/HIP-3 Generalized PAPER ([PR #88](https://github.com/btorressz/hyperamm/pull/88))
 
 - Add versioned Core and HIP-3 research profiles and independent PAPER admission from current, canonical discovery evidence.
 - Adapt the existing scenario and local PAPER worker for user-supplied synthetic prices, asset-specific price and lot precision, bounded feasibility checks and hypothetical fee and funding assumptions.
 - Add generalized PAPER eligibility and execution routes and a Simulation workspace tab for validated results and structured rejections. [Phase 18.2 acceptance](docs/PHASE18_2_PAPER_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.1 dynamic Hyperliquid market discovery
+## 2026-11-18 — Phase 18.1 — Core/HIP-3 discovery ([PR #87](https://github.com/btorressz/hyperamm/pull/87))
 
 - Add opt-in public Core and HIP-3 perpetual metadata discovery using the existing network-qualified, read-only market-universe contracts.
 - Publish complete catalog generations through `GET /api/v1/market-universe` with per-namespace diagnostics, current eligibility and stale evidence on refresh failure.
 - Add a bounded TypeScript client and runtime validation. Discovery grants no PAPER or execution authority. [Phase 18.1 acceptance](docs/PHASE18_1_DISCOVERY_ACCEPTANCE.md)
 
-## Unreleased — Phase 18.0B market-universe contract hardening
+## 2026-11-18 — Phase 18.0B — read-only market contract hardening ([PR #86](https://github.com/btorressz/hyperamm/pull/86))
 
 - Require explicit Mainnet/Testnet identity, bind official Core/HIP-3 coin names to their namespace, and distinguish bounded metadata universe ordinals from exchange action IDs.
 - Revalidate nested evidence, isolate fixtures, preserve stale/delisted index assignments, and canonicalize catalog ordering. Discovery decisions remain read-only with PAPER and execution eligibility disabled.
 - Document the [versioned contract](docs/PHASE18_0_MARKET_UNIVERSE_ARCHITECTURE.md), frontend compatibility and [independent acceptance evidence](docs/PHASE18_0B_ACCEPTANCE.md).
 
-## Unreleased — Phase 18.0A market-universe architecture and contracts
+## 2026-11-18 — Phase 18.0A — market universe architecture ([PR #85](https://github.com/btorressz/hyperamm/pull/85))
 
 - Add isolated versioned read-only Hyperliquid Core/HIP-3 instrument identities, namespace-aware metadata, canonical catalog fingerprints and discovery eligibility decisions.
 - Preserve BTC/ETH/SOL research profiles, SDK metadata/streams, PAPER portfolio, native-only guarded TESTNET execution, AMM, agents and Risk Firewall without adding dynamic markets or trading authority.
 - Add focused adversarial contract tests and [Phase 18 architecture/crosswalk](docs/PHASE18_0_MARKET_UNIVERSE_ARCHITECTURE.md). Tests require independent execution before acceptance.
 
-## Unreleased — Audit 3.0 final remediation and acceptance
+## 2026-11-18 — Audit 3.0 — final remediation and acceptance ([PR #84](https://github.com/btorressz/hyperamm/pull/84))
 
 - Reject unrepresentable native liquidity-shock quantities during preview and before either PAPER engine leg. Stale perpetual configuration preflight returns a bounded 422 before the runtime transition.
 - Restore the Historical Replay Chromium workflow and keyboard access to financial evidence. Keep table values intact at narrow widths and maintain retained agent list semantics.
@@ -184,7 +204,7 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - Reconcile Phase 17.5 browser claims with committed evidence (14 workflow entries/four measured viewports); record fresh final counts and all five viewport sizes in [Phase 17.6 final acceptance](docs/PHASE176_FINAL_ACCEPTANCE.md).
 - Preserve original APIs/fingerprints, accounting/risk formulas, workload/transport limits and research-only authority. Physical Redis and Phase 16.6B recovery remain separate gates.
 
-## Unreleased — Phase 17.5 (Portfolio Research Terminal & Frontend Integration)
+## 2026-11-12 — Phase 17.5 — Portfolio Research Terminal and frontend integration ([PR #79](https://github.com/btorressz/hyperamm/pull/79))
 
 - Reuse the existing React terminal, responsive navigation, Query/Zustand lifecycle, native research profiles/Vault constructors, accounting/risk/stress services, shared worker and Lightweight Charts.
 - Add `#/portfolio-research` with exact BTC/ETH/SOL USDC allocation/reserve controls, native strategy/AMM/PAPER assumptions, risk limits, six scenario-specific stress forms, native analytics/exposure/risk, eligible comparisons and expandable provenance.
@@ -193,35 +213,35 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - Preserve 64 KiB request / 200 KB response limits and combined baseline/stress workload ceilings. Retire stale browser evidence on edits/session transitions; aborting fetch never claims worker cancellation. No live execution authority, persistent job store, chart dependency, worker pool or GitHub Actions is added.
 - Add focused native/frontend and actual Chromium/HTTP acceptance, resource measurements and [Phase 17.5 acceptance documentation](docs/PHASE175_ACCEPTANCE.md).
 
-## Unreleased — Phase 17.4 (portfolio stress and scenario intelligence)
+## 2026-11-12 — Phase 17.4 — portfolio stress and scenarios ([PR #78](https://github.com/btorressz/hyperamm/pull/78))
 
 - Add strict `phase174-stress-v1` contracts and `/api/v1/portfolio-research/stress` for six explicit hypothetical joint scenarios: selloff, BTC-led transmission, liquidity, signed funding, reference degradation and concentration.
 - Transform validated deterministic datasets before the existing PAPER engine; replay baseline then stress under one existing admission. Bind actual datasets, native results, unchanged capital/settings, eligibility and post-execution research risk transitions.
 - Apply existing frame, quote work, retained-observation, ledger/event and transport caps across **both** legs. Preserve `/run`, `/analyze`, native accounting, operational firewall and frontend behavior.
 - Add native scenario/economics/provenance/temporal/security/isolation tests and fresh-process resource measurements. Document [acceptance and Phase 17.5 handoff](docs/PHASE174_ACCEPTANCE.md); empirical correlations, stale reference timestamps, live execution and a new dashboard remain deferred.
 
-## Unreleased — Phase 17.3H (portfolio risk and temporal evidence hardening)
+## 2026-11-12 — Phase 17.3H — portfolio risk hardening ([PR #77](https://github.com/btorressz/hyperamm/pull/77))
 
 - Revalidate native observation financial/endpoint identity and clock retention/completeness; retain the existing 1,500-observation cap and all workload/HTTP bounds.
 - Bind research risk inputs across configuration, accounting, exposure and temporal reports; block missing critical equity/PnL and preserve known HALT breaches. Use exact absolute net exposure independently of ambient Decimal precision.
 - Expose cross-market correlation as unavailable and reject empirical correlation/source-authentication/synchronization claims. Document post-execution hypothetical assessments and the explicit synthetic assumptions required before Phase 17.4.
 - Add focused boundary/adversarial and HALT/REDUCE operational-isolation tests, strengthen the existing resource harness, and record [native hardening acceptance](docs/PHASE173H_ACCEPTANCE.md). No engine, worker, operational firewall, signing or frontend changes.
 
-## Phase 17.3 (shared capital and portfolio research risk)
+## 2026-11-12 — Phase 17.3 — shared capital and portfolio risk ([PR #76](https://github.com/btorressz/hyperamm/pull/76))
 
 - Add versioned, read-only accounting, exposure, temporal and risk receipts through `/api/v1/portfolio-research/analyze`; preserve 17.1A configuration and 17.2 `/run` identities.
 - Capture at most the existing 1,500 native retained observations inside one shared admission, with one sequential execution per market. Reconcile hypothetical USDC capital/reserve and native equity/PnL without duplicating fees/funding or the accounting engine.
 - Define the common synthetic observation clock, complete-history portfolio drawdown, terminal-only accounting, incomparable/unavailable evidence, explicit utilization/leverage denominators and deterministic NORMAL/WARN/REDUCE/HALT thresholds. Missing critical evidence blocks compliance.
 - Preserve original native hashes and local security/resource controls. Research decisions cannot mutate operational risk, cancel orders or authorize trading. Add focused/adversarial tests, resource harness and [native acceptance](docs/PHASE173_ACCEPTANCE.md).
 
-## Unreleased — Phase 17.2 (isolated multi-market PAPER simulation)
+## 2026-11-12 — Phase 17.2 — isolated portfolio PAPER ([PR #75](https://github.com/btorressz/hyperamm/pull/75))
 
 - Compose the existing deterministic engine and scenario service for one to three captured BTC/ETH/SOL simulations in canonical order under one shared-worker admission.
 - Preserve exact independent capital, AMM/agent/risk/accounting settings, source identities and original full-result fingerprints; validate native evidence before producing bounded receipts.
 - Add a local read-only portfolio research route, workload/transport limits, fail-closed handling, lifecycle/security/isolation tests and [native acceptance evidence](docs/PHASE172_ACCEPTANCE.md).
 - Keep the 17.1A `NOT_EXECUTED` placeholder unchanged. Portfolio economics/shared-capital risk, correlated stress and the React terminal remain deferred.
 
-## Unreleased — Phase 17.1A (contracts foundation and native acceptance)
+## 2026-11-12 — Phase 17.1A / 17.1A.5 — portfolio contracts and native acceptance ([PR #74](https://github.com/btorressz/hyperamm/pull/74))
 
 - Add immutable `phase17-portfolio-research-v1` BTC/ETH/SOL configuration, USDC PAPER budget, exact per-market allocations, reserve reconciliation and static portfolio risk-ceiling types.
 - Reuse Phase 16.5 canonical strategy/agent/risk/simulation/accounting/market-profile snapshots and deterministic SHA-256 fingerprints for per-market capture and portfolio provenance.
@@ -229,14 +249,14 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - Harden portfolio-only nested model validation and receipt verification; normalize equivalent captured Decimal values using existing accounting/comparison contracts; validate direct reconciliation inputs.
 - Execute the original 48 native portfolio tests and add 67 adversarial/integration cases. See [contract design](docs/PHASE171A_CONTRACTS.md) and [17.1A.5 acceptance](docs/PHASE171A_ACCEPTANCE.md) for full backend/frontend results and independent economic parity. No backend route, worker or UI is added.
 
-## Unreleased — Phase 16.6D
+## 2026-11-12 — Phase 16.6D — final local acceptance ([PR #72](https://github.com/btorressz/hyperamm/pull/72))
 
 - Keep Scenario/optimizer/Research Vault worker validation failures private; show bounded HTTP-status guidance instead of untrusted error bodies, and classify unavailable coordination correctly.
 - Reuse the accepted engines, archive validation, PAPER accounting, retention and single worker for independent parity, resource, lifecycle, storage, Redis-configuration and operational-isolation acceptance.
 - Add 21 focused backend and four frontend regressions, two Chromium workflow groups, six inspected screenshots and [compact final acceptance evidence](docs/PHASE166D_ACCEPTANCE.md).
 - Final native regression: 2,520 backend passed with one optional ML skip; 717 frontend passed; 29 Chromium groups passed. Implemented 16.6A/C local research is accepted; overall Phase 16.6 remains conditional on deferred 16.6B. Physical Redis and external gates remain separate.
 
-## Unreleased — Phase 16.6C.2
+## 2026-11-11 — Phase 16.6C.2 — research UX integration and lifecycle ([PR #71](https://github.com/btorressz/hyperamm/pull/71))
 
 - Correct Historical Replay connection/session retirement and hide stale financial evidence; preserve retired status for invalidated pending research in both Studios.
 - Restore reused desktop replay-control spacing in Comparison Studio.
@@ -244,19 +264,28 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - Reuse existing FastAPI, PAPER engines, worker lifecycle, Redis/storage contracts and Chromium framework for native/local integration and responsive acceptance.
 - Add focused real-HTTP configuration tests, accessible shared-component/API tests, six actual Chromium screenshots and [compact acceptance findings](docs/PHASE166C2_ACCEPTANCE.md). Physical Redis remains blocked; external source/platform/trading acceptance is separate.
 
-## Project status and release boundaries
+### Related Phase 16 foundations and handoffs (merged)
+
+- [PR #70](https://github.com/btorressz/hyperamm/pull/70) (2026-11-11): Phase 16.6C.1 research UX/documentation foundation; followed by the integration/acceptance PR #71 above.
+- [PR #68](https://github.com/btorressz/hyperamm/pull/68) (2026-11-11): Phase 16.6A research-performance and resource-efficiency foundation; strengthened by the measured native profiling PR #69 above.
+- [PR #65](https://github.com/btorressz/hyperamm/pull/65) (2026-11-11): Phase 16.5C.1 comparison/explainability and React Studio; followed by integration and UI hardening PR #66.
+- [PR #64](https://github.com/btorressz/hyperamm/pull/64) (2026-11-11): Phase 16.5B provenance-gated quantitative comparison engine, research-only and unable to authorize trading.
+- [PR #62](https://github.com/btorressz/hyperamm/pull/62) (2026-11-07): Phase 16.5A.1 comparison contracts and provenance foundation; followed by native integration/acceptance PR #63.
+- [PR #73](https://github.com/btorressz/hyperamm/pull/73) (2026-11-12): Phase 17.1A initial portfolio-research contract foundation, subsequently strengthened by Phase 17.1A.5 / PR #74 above.
+
+## Project status and release boundaries (historical note; superseded by latest entry)
 
 - The repository began this recorded PR history at **Phase 4.1**; earlier Phase 1–4 foundation is not reconstructed from PR titles.
 - **Phases 15.1–15.5B are merged**, with substantial offline/fixture acceptance. **Final combined Phase 15 acceptance remains open**, particularly permitted genuine Hyperliquid delivery and independent macOS validation.
-- **Phases 16.1A–16.5C.2 are merged** through PR #66: historical contracts/import/storage, segmented replay, hypothetical execution sensitivity, the Replay Studio, and provenance-bound scenario/historical comparison. Phase 16.4.1 and 16.5C.2 recorded native/frontend/Chromium runs. Phase 16.5D's independent final acceptance is documented below; Phase 16.6A.2 native performance acceptance is documented below; Phase 16.6B durable lifecycle/recovery remains outstanding; Phase 17.1–17.6 have since merged and received final **bounded local PAPER research** acceptance in [Phase 17.6](docs/PHASE176_FINAL_ACCEPTANCE.md). This is not signed TESTNET or production/live-trading certification.
+- **Historical status as of Phase 17:** Phases 16.1A–16.6D and 17.1A–17.6 merged with local research/fixture acceptance, including [Phase 17.6](docs/PHASE176_FINAL_ACCEPTANCE.md). **As of 2026-12-21:** Phases 18.0–18.7F, Audit 4.0H-A–D and **Phase 19.0 architecture contracts** are additionally merged. Phase 16.6B/19.1–19.5 durable runtime behavior, signed TESTNET and broad production/cross-platform acceptance are still separate, unaccepted gates.
 - Phase 16 historical source, permission and timing labels are user assertions, not independently authenticated data rights or a complete historical market record. Replay and its hypothetical fills do not confer live trading authority.
 - HyperAMM defaults to **DEMO/PAPER**, with live public observation opt-in. Phase 15 market intelligence and research comparisons do not authorize execution.
 - Local fixture and Chromium acceptance **do not establish real Hyperliquid connectivity, U.S. access permission, market-data licensing, commercial deployment readiness, or real-trading performance**. Historical audit findings and environment-dependent gates are detailed in the phase acceptance and audit documents.
-- The current supported research/observation universe is **BTC-PERP, ETH-PERP, SOL-PERP**; existing operational strategy authority remains separate.
+- **Historical native scope:** Live/native portfolio research observes **Core BTC/ETH/SOL**. Phase 18 later added read-only Core/HIP-3 catalog and eligible single-market Generalized/asset-aware PAPER research; it did **not** expand the native BTC/ETH/SOL portfolio or enable signed HIP-3 execution. Existing operational strategy authority remains separate.
 
-## Unreleased
+## 2026-11-07–2026-11-11 — Historical merged Phase 16 acceptance work
 
-### Phase 16.6A.2 — Native Profiling, Performance Optimization & Acceptance
+### 2026-11-11 — Phase 16.6A.2 — Native Profiling, Performance Optimization & Acceptance ([PR #69](https://github.com/btorressz/hyperamm/pull/69))
 
 - **Reused:** Existing single-slot research worker, engines, archive/fingerprint validators, PAPER accounting, risk authorization, comparison contracts and Lightweight Charts. Exact BTC/ETH/SOL baseline/modeled outputs, including independent gaps and nonzero fills, match the clean Phase 16.5D baseline.
 - **Fixed:** Dependency-sensitive terminal schema generation reproduces the unchanged committed contract. Chart hover is bound to the current points/lines/axis/run revision, preventing a stale value in the first React commit after data replacement.
@@ -266,7 +295,7 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - **Evidence:** Hardened call-site instrumentation, real worker-thread cProfile, repeated clean-checkout measurements, stage/response/RSS evidence and native regression/Chromium results are recorded in [Phase 16.6A acceptance](docs/PHASE166A_ACCEPTANCE.md). Final measured distributions distinguish the original foundation from the additional retention optimization; no universal latency or memory guarantee is claimed.
 - **Review footprint:** The acceptance report is authoritative; six compact manifests retain all benchmark wall-time samples, 16-case exact digest parity, stage/top-bottleneck observations, environment and validation/browser summaries. Four original screenshots remain. Full generated logs/function listings/result dumps are locally regenerable; the maximum-gap slowdown remains explicit. Implementation and test scripts are unchanged by this cleanup.
 
-### Phase 16.5D — Final Acceptance, Security Hardening & Regression
+### 2026-11-11 — Phase 16.5D — Final Acceptance, Security Hardening & Regression ([PR #67](https://github.com/btorressz/hyperamm/pull/67))
 
 - **Security:** Bound exact accounting/simulation Decimal inputs before canonical expansion; reject binary financial floats and exponent bombs. Bind metric frame counts, selected segment coverage and original receipt clocks to their existing evidence.
 - **Correctness:** A synchronous PAPER fill retires the remaining frame's order submissions until fresh authorization on the next frame. Deferred CREATE actions are not reported as executed. Existing authority exceptions still fail closed.
@@ -275,20 +304,20 @@ Merged in [PR #99](https://github.com/btorressz/hyperamm/pull/99) at `1b9804146a
 - **Executed results:** Full backend **2,469 passed, 0 failed, 1 optional ML skip**; focused Phase 16.5 **148 passed** plus **71 new hardening cases**; frontend typecheck/build and **699 tests**; **21 Chromium workflow groups** at five widths. Local research acceptance passes; external gates below remain separate.
 - **Limits:** Local deterministic PAPER acceptance grants no trading authority; genuine exchange authenticity, source licensing and independent macOS acceptance remain separate gates.
 
-### Phase 16.5C.2 — Scenario/Historical Comparison Integration & UI Hardening
+### 2026-11-11 — Phase 16.5C.2 — Scenario/Historical Comparison Integration & UI Hardening ([PR #66](https://github.com/btorressz/hyperamm/pull/66))
 
 - **Added:** Local computational `POST /api/v1/research-comparison/scenario-historical`; bounded typed requests, unchanged `phase165b-v1` receipt, independent segment identities and capped original trace projections. No replay archives or client financial evidence on this route.
 - **Reused/enhanced:** Existing one-slot executor, scenario provenance capture, secure replay service and quantitative engine; React market/dataset/provenance/execution controls, backend receipt validation, stale-result retirement, independent Lightweight Charts and mobile metrics.
 - **Fixed:** C.1 TypeScript syntax, canonical Decimal exponent compatibility and whole-second/microsecond timestamp ordering. No financial deltas, aggregation, strategy ranking or operational trading authority.
 - **Acceptance:** Native tests and actual local Chromium evidence are recorded in [Phase 16.5C.2 acceptance](docs/PHASE165C2_ACCEPTANCE.md). Historical source authenticity and licensing remain unverified.
 
-### Phase 16.5A.2 — Comparison Provenance Integration & Native Acceptance
+### 2026-11-11 — Phase 16.5A.2 — Comparison Provenance Integration & Native Acceptance ([PR #63](https://github.com/btorressz/hyperamm/pull/63))
 
 - **Enhanced:** Existing scenario service and single research executor atomically capture effective DEMO/PAPER configuration, including Research Vault accounting, and bind it to the actual result with an opt-in immutable provenance receipt on the existing scenario route.
 - **Fixed:** Strict canonical capture/profile validation, serialized classification integrity, historical request/configuration checks and retained-evidence segment dataset identity. Existing comparison contracts, Decimal fingerprints, engine and secure historical admission are reused.
 - **Tests/limits:** Native BTC/ETH/SOL scenario/replay, configuration differences, archive corruption, worker cancellation and operational isolation coverage. No direct financial deltas, cross-segment aggregation, new worker or frontend. Independent engine attestation remains unavailable. Actual regression counts and baseline failures are recorded in [acceptance](docs/PHASE165A2_ACCEPTANCE.md).
 
-### Phase 16.4.1 — Historical Replay Studio Acceptance & Hardening
+### 2026-11-07 — Phase 16.4.1 — Historical Replay Studio Acceptance & Hardening ([PR #61](https://github.com/btorressz/hyperamm/pull/61))
 
 - **Fixed:** Segment/archive identity and trace validation, exact microsecond receipt ordering, captured request/provenance lifecycle, bounded response parsing and chart/trace rendering.
 - **Tests:** Native importer/storage/HTTP/PAPER/isolation fixtures, active Phase 15 subscription preservation and actual Chromium workflows at five screen widths. TypeScript/build and 685 frontend tests pass; focused backend 348 pass. Full backend remains **NOT GREEN** with three reproduced pre-existing documentation failures. See [acceptance report](docs/PHASE1641_ACCEPTANCE.md).
