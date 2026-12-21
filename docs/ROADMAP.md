@@ -43,6 +43,8 @@
 | Audit 4.0H-C | LOCAL REVIEW · OFFICIAL SOAK OPEN | A4-003 native stream recovery, A4-004 weighted public provider budget and A4-008 operational callback ingress. A4-006 and A4-009 move to H-D. [Acceptance](AUDIT4_HC_ACCEPTANCE.md) |
 | Audit 4.0H-D | LOCAL REVIEW | A4-006 qualified public funding and basis validation, and A4-009 selected Explorer Details across filters, pages and expiry. [Acceptance](AUDIT4_HD_ACCEPTANCE.md) |
 
+| 19.0 | DRAFT ARCHITECTURE / NO RUNTIME PERSISTENCE | Durable research and intent lifecycle state contracts, threat model, SQLite-WAL/owner-only POSIX storage decision and Phase 19.1–19.5 handoff. No frontend, API, store, migrations or signing changes. [Architecture](PHASE19_ARCHITECTURE.md) · [Storage decision](PHASE19_STORAGE_DECISION.md) |
+
 ## Phase 6 extension points
 
 Phase 6 composes after the completed inventory policy. `MarketPriceHistory` provides bounded normalized mid-price observations; `MarketAdaptationPolicy` transforms Phase 5 quotes using deterministic volatility and top-N L2 imbalance before the unchanged downstream risk/reconciliation authority. Phase 7 consumes the resulting strategy seams, but funding, mark/oracle basis, open interest and perpetual context are not part of Phase 6.
