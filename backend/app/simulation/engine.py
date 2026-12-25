@@ -34,6 +34,33 @@ from . import version
 from .market_profiles import normalize_quotes
 
 
+def simulation_run_fingerprint(*, dataset_fingerprint, strategy, agents, risk, accounting_config,
+                               simulation_config, profile, predictive_model=None,
+                               execution_evidence_keys=None, research_risk_model=None):
+    """Shared by the engine and historical receipt verification."""
+    return stable_fingerprint({
+        **({"research_market_profile": profile.evidence()} if profile is not None else {}),
+        **({"execution_assumptions_fingerprint": simulation_config.execution.fingerprint,
+            "execution_evidence_keys": execution_evidence_keys} if simulation_config.execution.modeled else {}),
+        **({"research_risk_fingerprint": research_risk_model.fingerprint()} if research_risk_model is not None else {}),
+        "engine_version":version.SIMULATION_ENGINE_VERSION,
+        "dataset_fingerprint":dataset_fingerprint,
+        "strategy":strategy,
+        "agents":agents,
+        "observational_model_sha256":predictive_model.provenance.model_sha256 if predictive_model else None,
+        "risk":risk,
+        "accounting":accounting_config,
+        "accounting_schema":"phase11-v1",
+        "simulation":{
+            "initial_equity_quote":simulation_config.initial_equity_quote,
+            "max_frames":simulation_config.max_frames,
+            "record_trace":simulation_config.record_trace,
+            "trace_max_points":simulation_config.trace_max_points,
+            "fill_model":simulation_config.fill_model,
+        },
+    })
+
+
 LIMITATIONS=[
     "SIMULATED / OFFLINE / PAPER research only.",
     "PAPER fill model is deterministic crossing-only; queue priority is not simulated.",
@@ -189,27 +216,11 @@ class SimulationEngine:
 
         orders=OrderManager(paper,authority=simulation_authority)
         strategy_fingerprint=stable_fingerprint(strategy)
-        run_fingerprint=stable_fingerprint({
-            **({"research_market_profile": profile.evidence()} if profile is not None else {}),
-            **({"execution_assumptions_fingerprint": simulation_config.execution.fingerprint,
-                "execution_evidence_keys": execution_evidence_keys} if simulation_config.execution.modeled else {}),
-            **({"research_risk_fingerprint": research_risk_model.fingerprint()} if research_risk_model is not None else {}),
-            "engine_version":version.SIMULATION_ENGINE_VERSION,
-            "dataset_fingerprint":dataset.fingerprint,
-            "strategy":strategy,
-            "agents":agents,
-            "observational_model_sha256":predictive_model.provenance.model_sha256 if predictive_model else None,
-            "risk":risk,
-            "accounting":accounting.config,
-            "accounting_schema":"phase11-v1",
-            "simulation":{
-                "initial_equity_quote":simulation_config.initial_equity_quote,
-                "max_frames":simulation_config.max_frames,
-                "record_trace":simulation_config.record_trace,
-                "trace_max_points":simulation_config.trace_max_points,
-                "fill_model":simulation_config.fill_model,
-            },
-        })
+        run_fingerprint=simulation_run_fingerprint(
+            dataset_fingerprint=dataset.fingerprint, strategy=strategy, agents=agents, risk=risk,
+            accounting_config=accounting.config, simulation_config=simulation_config, profile=profile,
+            predictive_model=predictive_model, execution_evidence_keys=execution_evidence_keys,
+            research_risk_model=research_risk_model)
 
         for frame in frames:
             clock.set(frame.timestamp)

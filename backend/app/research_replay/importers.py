@@ -8,6 +8,7 @@ import stat
 
 from pydantic import StrictBool
 
+from app.local_directory import pinned_directory
 from app.market_data.live_models import Evidence
 from .models import HistoricalDataset, Identifier, SourceKind
 from .validation import ImportValidationError, MAX_BYTES, validate_bytes
@@ -29,15 +30,8 @@ def open_directory(path):
     if not isinstance(path, str) or "\x00" in path or ".." in PurePath(path).parts:
         raise ImportValidationError("unsafe directory path")
     absolute = os.path.abspath(path)
-    fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        for part in PurePath(absolute).parts[1:]:
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-            os.close(fd)
-            fd = child
+    with pinned_directory(absolute) as fd:
         yield fd
-    finally:
-        os.close(fd)
 
 
 def read_local_file(directory_fd: int, filename: str) -> bytes:

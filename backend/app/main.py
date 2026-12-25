@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from app.api import research_jobs
+from app.recovery.journal import ResearchJournal
 from app.deployment import LocalOnlyBoundary, validate_local_deployment
 from app.diagnostics import sanitize_public_text
 from app.config import get_settings
@@ -43,6 +46,9 @@ async def lifespan(app: FastAPI):
     validate_local_deployment()
     budget = app.state.hyperliquid_budget = HyperliquidBudget(settings.hyperliquid_rest_weight_per_minute)
     app.state.runtime = HyperAmmRuntime(settings, provider_budget=budget)
+    owned_journal = None
+    app.state.research_reads = set()
+    app.state.research_journal = None
     app.state.simulation_executor = SimulationExecutor()
     # Trusted, pre-provisioned owner-only evidence root; no implicit admission.
     app.state.historical_replay_root = settings.historical_replay_root
@@ -59,6 +65,13 @@ async def lifespan(app: FastAPI):
     app.state.redis_infrastructure = None
     infrastructure = None
     try:
+        if settings.research_store_root is not None:
+            journal = ResearchJournal(settings.research_store_root)
+            app.state.research_journal = app.state.simulation_executor.journal = journal
+            try:
+                owned_journal = await asyncio.to_thread(journal.open)
+            except Exception:
+                logging.error("Research store unavailable. Durable research admission blocked.")
         if settings.redis_enabled:
             infrastructure = RedisInfrastructure(settings)
             app.state.redis_infrastructure = infrastructure
@@ -77,7 +90,12 @@ async def lifespan(app: FastAPI):
     finally:
         budget.close()
         try:
-            await app.state.simulation_executor.shutdown()
+            try:
+                await app.state.simulation_executor.shutdown()
+            finally:
+                if owned_journal is not None:
+                    await asyncio.gather(*app.state.research_reads, return_exceptions=True)
+                    await asyncio.to_thread(owned_journal.close)
         finally:
             try:
                 try:
@@ -109,7 +127,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="HyperAMM API", version="0.12.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"], expose_headers=[RECEIPT_HEADER])
+app.add_middleware(research_jobs.CompletionHeader)
+app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=True, allow_methods=["*"], allow_headers=["*"], expose_headers=[RECEIPT_HEADER, research_jobs.JOB_HEADER])
 app.add_middleware(ResearchBodyLimit)
 # Reject unauthorized peers/origins before reading even a partial request body.
 app.add_middleware(LocalOnlyBoundary, allowed_origins=settings.cors_origin_list)
@@ -139,6 +158,7 @@ for router in (health.router, markets.router, strategy.router, orders.router, ri
     app.include_router(router, prefix=settings.api_prefix)
 app.include_router(scenario_comparison_router, prefix=settings.api_prefix)
 app.include_router(market_universe_router, prefix=settings.api_prefix)
+app.include_router(research_jobs.router, prefix=settings.api_prefix)
 app.include_router(portfolio_research_router, prefix=settings.api_prefix)
 app.include_router(websocket.router)
 app.include_router(live_market_streams_router)

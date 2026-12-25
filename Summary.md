@@ -1,4 +1,6 @@
 # HyperAMM — Project Summary
+
+> **Phase 19.1 review candidate · December 25, 2026.** Local PAPER, comparisons, Replay and native portfolio results can survive a backend restart when the operator configures private Linux storage. Open **Restore previous research** in Simulation or Portfolio to inspect verified evidence. Historical results grant no permissions. [Configuration, tests and limits](docs/PHASE19_1_ACCEPTANCE.md)
   
 > Adaptive virtual AMM, market-making, risk, simulation, accounting, and operator-terminal research system for Hyperliquid.
 

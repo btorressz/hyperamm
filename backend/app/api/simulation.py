@@ -87,12 +87,9 @@ async def run_simulation(request:SimulationRunRequest,http_request:Request,rt=De
             agents=rt.agent_config.model_copy(deep=True),risk=rt.risk_config.model_copy(deep=True),
             simulation=isolated_simulation(request),
             **({"market_profile": market_profile} if market_profile is not None else {}),
-            **({"include_comparison_provenance": True,
-                "research": request.research.model_copy(deep=True) if request.research else None}
-               if request.include_comparison_provenance else {}),
+            **({"include_comparison_provenance": True} if request.include_comparison_provenance else {}),
+            **({"research": request.research} if request.research else {}),
         )
-        if request.research and not request.include_comparison_provenance:
-            result.research_configuration=request.research.provenance()
         return result.model_dump(mode="json")
     except ResearchUnavailableError as exc:
         raise HTTPException(status_code=503,detail=str(exc)) from exc
@@ -118,9 +115,8 @@ async def optimize(request:OptimizationRequest,http_request:Request,rt=Depends(r
             validation_scenarios=[x.value for x in request.validation_scenarios],
             objective=request.objective.model_copy(deep=True),max_candidates=request.max_candidates,frames=request.frames,top_n=request.top_n,
             **({"market_profile": market_profile} if market_profile is not None else {}),
+            **({"research": request.research} if request.research else {}),
         )
-        if request.research:
-            result.research_configuration=request.research.provenance()
         return result.model_dump(mode="json")
     except ResearchUnavailableError as exc:
         raise HTTPException(status_code=503,detail=str(exc)) from exc

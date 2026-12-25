@@ -1,5 +1,7 @@
 # ADR-19.0 — Proposed Local Journal and Immutable Evidence Storage
 
+> **December 25, 2026 update.** [Phase 19.1 implementation and acceptance](PHASE19_1_ACCEPTANCE.md) covers the opt-in local research journal and historical receipt reader. The original Phase 19.0 design record follows unchanged. Venue intent storage remains deferred.
+
 **Status:** PROPOSED — design-only, requires 19.1/19.2 implementation review.  
 **Date:** December 21, 2026  
 **System:** HyperAMM, bounded single-owner loopback DEMO/PAPER research, with signed TESTNET disabled.  

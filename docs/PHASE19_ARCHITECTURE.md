@@ -1,5 +1,7 @@
 # Phase 19.0 — Durable State Architecture, Contracts & Threat Model
 
+> **December 25, 2026 update.** [Phase 19.1 implementation and acceptance](PHASE19_1_ACCEPTANCE.md) covers the opt-in local research journal and historical receipt reader. The original Phase 19.0 design record follows unchanged. Venue intent storage remains deferred.
+
 **Status:** architecture-only candidate for independent review. **No durable writer, reader, migration, API, UI, signing or runtime integration is implemented by 19.0.**
 
 **Scope:** P0 local durable research lifecycle, recovery, and deployment foundation, ahead of Phases 19.1–19.5. This document describes a proposed implementation and its acceptance gates, **not** claims about current crash recovery.

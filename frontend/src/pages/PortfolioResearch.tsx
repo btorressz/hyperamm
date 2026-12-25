@@ -1,3 +1,4 @@
+import { ResearchHistory } from "../components/research/ResearchHistory";
 import { useState } from "react";
 import { fingerprint } from "../utils/format";
 import { useDisplayStore } from "../stores/display";
@@ -45,6 +46,7 @@ export function PortfolioResearch({ firewall }: { firewall?: string }) {
         trading authority. Drafts never change active strategy, orders, balances
         or risk controls. Portfolio research uses the supported native BTC, ETH and SOL markets.
       </StatusBanner>
+      <ResearchHistory />
       {institutional && <Panel title="Institutional overview" className="modeOverview">
         <div className="modeOverviewGrid institutionalOverview">
           <section>

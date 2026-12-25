@@ -481,7 +481,7 @@ export function GeneralizedPaper({ scenarios, resultsOnly, active }: {
   </Panel>;
 }
 
-function PaperResult({ completed, guided }: { completed: CompletedPaper; guided: boolean }) {
+export function PaperResult({ completed, guided }: { completed: CompletedPaper; guided: boolean }) {
   const { evidence: result, receivedAt } = completed;
   const { profile, binding, valid_until: validUntil } = result.admission;
   const { economics } = profile;

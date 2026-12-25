@@ -173,7 +173,8 @@ async def test_thread_ingress_bound_and_snapshot_recovery(streams):
     thread=threading.Thread(target=burst);thread.start();thread.join()
     assert len(inbox.queues['BTC'])==service.queue_capacity and inbox.scheduled and inbox.dropped['BTC']==10
     assert not inbox.queues['ETH'] and not inbox.queues['SOL']
-    await eventually(lambda:service.states['BTC'].dropped>=10)
+    # The drop count is published before the separate snapshot repair task runs.
+    await eventually(lambda:service.states['BTC'].dropped>=10 and sdk.clients[0].book_calls.count('BTC')>=2)
     assert service.history.query('BTC').gap_count>0 and sdk.clients[0].book_calls.count('BTC')>=2
 
 async def test_oversized_callback_is_accounted_as_loss(streams):

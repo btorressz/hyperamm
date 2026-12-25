@@ -3,12 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
-from typing import Any
+from typing import Any, get_args
+from uuid import uuid4
+from app.recovery.contracts import JobOperation
 
 from .service import SimulationService
+
+completion = ContextVar("research_completion", default=None)
 
 logger = logging.getLogger(__name__)
 RESEARCH_OPERATIONS = frozenset({"run_scenario", "run_generalized_paper", "optimize", "compare_research_configs",
@@ -39,6 +44,7 @@ def _run(operation: str, inputs: dict[str, Any]):
 
 class SimulationExecutor:
     def __init__(self):
+        self.journal = None
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="phase10-research")
         self._preflight_pool = ThreadPoolExecutor(max_workers=PAPER_PREFLIGHT_SLOTS, thread_name_prefix="paper-preflight")
         self._preflights = set()
@@ -83,7 +89,12 @@ class SimulationExecutor:
                 detached = deepcopy(inputs)
                 if preflighted is not None:
                     detached["preflighted"] = preflighted
-                future = self._pool.submit(_run, operation, detached)
+                job_id = None
+                if self.journal is not None and operation in get_args(JobOperation):
+                    job_id = uuid4().hex
+                    future = self._pool.submit(self.journal.run, operation, detached, _run, job_id)
+                else:
+                    future = self._pool.submit(_run, operation, detached)
             except Exception:
                 self._busy = False
                 raise
@@ -92,7 +103,11 @@ class SimulationExecutor:
         wrapped = asyncio.wrap_future(future)
         # Retrieve detached failures too if the request stops awaiting its job.
         wrapped.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
-        return await asyncio.shield(wrapped)
+        result = await asyncio.shield(wrapped)
+        accepted = completion.get()
+        if job_id and accepted is not None:
+            accepted.append(job_id)
+        return result
 
     async def shutdown(self):
         with self._lock:

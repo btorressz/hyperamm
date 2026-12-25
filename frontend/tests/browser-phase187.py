@@ -210,6 +210,13 @@ async def acceptance(page, report, choose_mode, capture, passed):
     await page.goto(f"{BASE}/#/simulation/paper")
     await paper.get_by_role("combobox", name="PAPER research mode").select_option("standard")
     price = paper.get_by_role("textbox", name="Synthetic reference price")
+    # Replay and portfolio layout checks can straddle the discovery deadline.
+    # Exercise retirement and explicitly refresh before testing fresh HTTP failures.
+    await expect(paper.get_by_text("Discovery metadata expired.", exact=False)).to_be_visible(timeout=65000)
+    await expect(check).to_be_disabled()
+    await expect(run).to_be_disabled()
+    await paper.get_by_role("button", name="Refresh discovery").click()
+    await expect(paper.get_by_text("metadata available. Check PAPER eligibility", exact=False)).to_be_visible()
     await price.fill("2500.123")
     async with page.expect_response(lambda r: r.url.endswith("/generalized-paper/eligibility")) as rejected:
         await check.click()

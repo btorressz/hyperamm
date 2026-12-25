@@ -23,6 +23,11 @@ class ResearchUnavailableError(RuntimeError):
         super().__init__("Redis research admission unavailable")
 
 
+class StoreUnavailableError(ResearchUnavailableError):
+    def __init__(self):
+        RuntimeError.__init__(self, "Durable research storage unavailable")
+
+
 def digest(value):
     payload = TypeAdapter(object).dump_python(value, mode="json")
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()

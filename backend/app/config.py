@@ -18,6 +18,7 @@ def operational_testnet_rejection(mode: str) -> str:
 
 
 class Settings(BaseSettings):
+    research_store_root: str | None = Field(default=None, repr=False, exclude=True)
     historical_replay_root: str | None = Field(default=None, repr=False, exclude=True)
     # Trusted local operator input. Never included in agent/public snapshots.
     predictive_model_artifact_path: str | None = Field(default=None, repr=False, exclude=True)

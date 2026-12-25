@@ -1,5 +1,19 @@
 # HyperAMM — Codebase & Repository Guide
 
+## Phase 19.1 implementation map · review candidate
+
+| Entry point | Responsibility |
+| --- | --- |
+| `backend/app/config.py`, `main.py` | Optional `RESEARCH_STORE_ROOT`, off-loop recovery, admission and shutdown after the worker drains |
+| `app/simulation/executor.py`, `service.py`, `engine.py` under backend | Existing single worker, capture of proposal provenance and shared engine identity calculation. The optional Redis wrapper still owns its lease. |
+| `backend/app/local_directory.py`, `app/recovery/files.py` | Descriptor walk shared with the import path, private storage checks, writer lock and no-clobber publication |
+| `backend/app/recovery/contracts.py`, `journal.py`, `receipts.py` | Phase 19.0 state graph, SQLite event chain, recovery, typed input/result checks and source binding |
+| `backend/app/api/research_jobs.py` | Local, bounded GETs and optional completion header |
+| `frontend/src/components/research/ResearchHistory.tsx`, `src/utils/researchJobs.ts` | Explicit selection, response validation and read-only presentation in Simulation and Portfolio |
+| `backend/tests/test_phase191_journal.py`, `phase191_process.py`, `frontend/tests/phase191-receipts.test.cjs`, `browser-phase182.py --receipts` | [Acceptance matrix, fault boundaries and limits](docs/PHASE19_1_ACCEPTANCE.md) |
+
+## Merged baseline
+
 > **Current developer orientation — December 21, 2026, through merged Phase 19.0 / PR #110.** Start with the latest architecture and recovery maps below. The original Phase 17–18.7 and older dated source maps are preserved for engineering history. See the [Phase 19 architecture](docs/PHASE19_ARCHITECTURE.md), [Audit 4.0](AUDIT_REPORT_4.0.md), and [Phase 18.7 acceptance matrix](docs/PHASE18_7_ACCEPTANCE_MATRIX.md) for scope and remaining gates.
 
 **Purpose.** This is a code navigation and dependency guide: what the directories/files do, which code calls which domain, what information crosses each boundary, how to run or test it, and where changes belong. For project history see [README](README.md), [Summary](Summary.md), [Architecture](docs/ARCHITECTURE.md) and [Roadmap](docs/ROADMAP.md).

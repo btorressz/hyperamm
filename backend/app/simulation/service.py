@@ -201,10 +201,10 @@ class SimulationService:
         self,*,strategy:StrategyConfig,agents:AgentConfig,risk:RiskFirewallConfig,
         simulation:SimulationConfig,strategy_grid:dict,agent_grid:dict,
         training_scenarios:list[str],validation_scenarios:list[str],
-        objective:OptimizationObjectiveConfig,max_candidates:int,frames:int,top_n:int,market_profile=None,
+        objective:OptimizationObjectiveConfig,max_candidates:int,frames:int,top_n:int,market_profile=None,research:ResearchProposal|None=None,
     ):
         strategy_copy=self.research_strategy(strategy.model_copy(deep=True), market_profile)
-        return await self.optimizer.optimize(
+        result = await self.optimizer.optimize(
             baseline_strategy=strategy_copy,baseline_agents=agents.model_copy(deep=True),
             risk_config=risk.model_copy(deep=True),simulation_config=simulation.model_copy(deep=True),
             strategy_grid=strategy_grid,agent_grid=agent_grid,training_scenarios=training_scenarios,
@@ -212,3 +212,6 @@ class SimulationService:
             frames=frames,top_n=top_n,
             market_profile=market_profile,
         )
+        if research is not None:
+            result.research_configuration = research.provenance()
+        return result
