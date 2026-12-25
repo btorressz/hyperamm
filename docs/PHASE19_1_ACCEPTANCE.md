@@ -1,6 +1,6 @@
 # Phase 19.1 — Durable research lifecycle and restart recovery
 
-**Local review candidate · December 25, 2026.** A trusted operator can restore previously accepted local research after replacing the backend and browser session. Persistence is optional. No job resumes automatically. Signed TESTNET remains blocked.
+**Local acceptance passed · December 25, 2026.** Independent review remains open in [draft PR #111](https://github.com/btorressz/hyperamm/pull/111). A trusted operator can restore previously accepted local research after replacing the backend and browser session. Persistence is optional. No job resumes automatically. Signed TESTNET remains blocked.
 
 ## Baseline and ownership
 
@@ -146,7 +146,7 @@ python frontend/tests/browser-phase182.py --python "$PYTHON" --axe "$AXE" --outp
 
 | Check | Outcome |
 | --- | --- |
-| Complete backend | Pending completion of the full regression rerun. |
+| Complete backend | 4,221 passed, zero failures, zero skips and six warnings in 1,556.88 s. Includes the H-A–D, worker/admission, Redis, operational strategy, risk, accounting, final authority, historical storage, Replay, comparison, native portfolio and generalized PAPER suites. |
 | Focused Phase 19 | 99 passed in 125.73 s, zero failures or skips, one Starlette warning. Includes 50 original contract cases and 49 new cases. |
 | Store capacity smoke | 256 distinct two-frame scenario jobs committed. The 257th received 503 without a job header. After reopening, the newest 25 and offset 255 matched their original IDs. Both oldest and newest results returned 200. |
 | Frontend | Clean npm install, typecheck, 969 tests passed with zero failures, cancellations or skips, and production build passed. |
@@ -160,9 +160,9 @@ python frontend/tests/browser-phase182.py --python "$PYTHON" --axe "$AXE" --outp
 
 ### Warnings and iterations
 
-- Starlette warns about the httpx TestClient adapter. The optional sklearn fit warns that C is deprecated. The frontend emitted one Zustand unavailable-storage diagnostic. npm warned about esbuild's uncovered postinstall script. Vite ignored 15 TanStack module directives and warned that the 873.37 kB main chunk exceeds 500 kB. A writable workspace npm cache resolved the initial cache permission error.
+- Starlette warns about the httpx TestClient adapter. The optional sklearn fit warns that C is deprecated. Pydantic reported one intentionally malformed portfolio selection during tamper testing and three deprecated instance accesses to model_fields in advisory tests. The frontend emitted one Zustand unavailable-storage diagnostic. npm warned about esbuild's uncovered postinstall script. Vite ignored 15 TanStack module directives and warned that the 873.37 kB main chunk exceeds 500 kB. A writable workspace npm cache resolved the initial cache permission error.
 - Early development runs exposed a mapped read-only filesystem root and an optimizer argument error (7 failed, 16 passed), then fixture errors in an execution mode assertion (7 failed) and a missing declared observer gap (1 failed, 6 passed). Corrected the code and fixtures. The first full run was stopped after 2,013 passes and one Phase 16 import-boundary failure. Factored the directory walk into a standalone module and preserved the boundary test.
-- The next run exposed a snapshot timing race. The stream test passed in isolation. Its existing two-second wait now includes both drop accounting and the asynchronous snapshot call, with the original assertions retained. No production stream logic changed.
+- The second full run (4,217 passed, two failed, six warnings in 1,646.52 s) exposed a snapshot timing race and an assertion on preflight thread identifiers after shutdown. The preflight test passed unchanged in isolation in 3.74 s. The stream test passed in isolation. Its existing two-second wait now includes both drop accounting and the asynchronous snapshot call, with the original assertions retained. No production stream logic changed. Both cases passed in the final complete run.
 - During browser development, corrected an ambiguous fingerprint locator, persistent zoom context and response-body capture. A legacy request can omit baseline PAPER settings. Restore now supplies the established default to the Replay validator. Two Phase 18.7 attempts crossed discovery expiry before fresh eligibility. The harness explicitly verifies expiry, disabled controls and refresh. A combined Phase 18.2 workflow also inherited an expiring catalog in the advisory step. It now starts that independent fixture with its own lifespan. Production deadlines and eligibility checks are unchanged.
 
 ### Scope still open
