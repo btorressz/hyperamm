@@ -1,4 +1,1 @@
-"""Phase 19.0 design-only durable recovery contracts.
-
-No storage, runtime registration, API endpoint, replay, or execution hooks.
-"""
+"""Passive Phase 19 contracts and opt-in local research receipts."""

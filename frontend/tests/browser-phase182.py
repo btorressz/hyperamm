@@ -1169,6 +1169,152 @@ async def browser_audit4_check(chromium, set_backend):
         await browser.close()
 
 
+async def prepare_receipts(page):
+    """Seed the other nine operations using the existing local fixture APIs."""
+    api = "http://127.0.0.1:5173/api/v1/"
+    requests = {}
+    native = json.loads((ROOT / "frontend/tests/fixtures/portfolio-native-multi.json").read_text())["request"]
+    portfolio = {k: native[k] for k in ("config", "config_fingerprint")}
+    analysis = dict(portfolio, risk_policy=native["risk_policy"])
+    summaries = await (await page.request.get(api + "historical-replay/dataset-summaries")).json()
+    source = next(x for x in summaries if x["dataset_id"] == "BTC-complete-fixture")
+    replay = dict(dataset_id=source["dataset_id"], dataset_fingerprint=source["dataset_fingerprint"],
+                  market="BTC", execution={"size_decimals": 5})
+    for route, body, text in (
+        ("simulation/run", dict(frames=4, research_market="ETH"), "Simulation Metrics"),
+        ("simulation/optimize", dict(frames=4, strategy_grid={"levels_per_side": [4]}, agent_grid={},
+         training_scenarios=["QUIET"], validation_scenarios=["TREND_UP"]), "Highest-ranked candidates"),
+        ("research-vault/compare", dict(frames=4, baseline={"config": {}}, custom={"config": {}}),
+         "Baseline vs customized PAPER"),
+        ("historical-replay/run", replay, "Segment-only PAPER results"),
+        ("research-comparison/scenario-historical", dict(frames=4, research_market="BTC", historical=replay),
+         "PAPER metrics"),
+        ("portfolio-research/run", portfolio, "Inspect native portfolio evidence"),
+        ("portfolio-research/analyze", analysis, "Inspect native portfolio evidence"),
+        ("portfolio-research/stress", dict(analysis, scenario=native["scenario"]), "Inspect native portfolio evidence"),
+        ("portfolio-research/terminal", native, "Baseline Portfolio Analytics"),
+    ):
+        response = await page.request.post(api + route, data=body, timeout=60000)
+        assert response.ok, (route, await response.text())
+        requests[response.headers["x-research-job-id"]] = text
+    return requests
+
+
+async def browser_receipts(chromium, set_backend, root):
+    """Reload against a different Uvicorn process without qualifying live inputs."""
+    from playwright.async_api import async_playwright, expect
+
+    async with async_playwright() as driver:
+        context = await driver.chromium.launch_persistent_context(
+            "", headless=True, executable_path=chromium, args=["--no-sandbox"],
+            viewport={"width": 1440, "height": 1000})
+        page = await context.new_page()
+        print(f"Chromium {context.browser.version}", flush=True)
+        errors, runs = [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: runs.append(r.url) if r.url.endswith("/generalized-paper/run") else None)
+        await wait_for_fixture(page)
+        await page.goto("http://127.0.0.1:5173/#/simulation/paper")
+        await page.get_by_role("button", name="Starter", exact=True).click()
+        await page.get_by_role("combobox", name="Discovered perpetual").select_option(
+            "HYPERLIQUID:MAINNET:HIP3_PERP:xyz:GOLD")
+        await page.get_by_role("textbox", name="Synthetic reference price").fill("3500")
+        await page.get_by_role("button", name="Check PAPER eligibility").click()
+        run = page.get_by_role("button", name="Run local PAPER")
+        # Buffer the real response as in H-A. Chromium may otherwise discard
+        # the body before the automation client can inspect it.
+        evidence = None
+
+        async def capture_receipt(route):
+            nonlocal evidence
+            receipt = await route.fetch()
+            assert receipt.ok
+            evidence = await receipt.json()
+            await route.fulfill(response=receipt)
+
+        await page.route("**/generalized-paper/run", capture_receipt, times=1)
+        async with page.expect_response("**/generalized-paper/run") as response:
+            await run.click()
+        original = await response.value
+        assert original.ok and evidence
+        job = original.headers["x-research-job-id"]
+        original_file = next(root.glob("*.json"))
+        requests = await prepare_receipts(page)
+        await asyncio.to_thread(set_backend, True)
+        await wait_for_fixture(page)
+        await page.route("**/api/v1/market-universe", lambda route: route.fulfill(status=429, json={}))
+        await page.goto("http://127.0.0.1:5173/#/simulation/paper-results")
+        await page.reload()
+        history = page.get_by_text("Restore previous research", exact=True)
+        await history.click()
+        selector = page.get_by_role("combobox", name="Research job")
+        restored = page.get_by_role("region", name="Restored research")
+        for prior, text in requests.items():
+            await selector.select_option(prior)
+            await expect(restored).to_contain_text(prior, timeout=15000)
+            await expect(restored).to_contain_text(text)
+        print("PASS restored scenario, optimizer, both comparisons, Replay and four native portfolio operations", flush=True)
+        await selector.select_option(job)
+        await expect(restored).to_contain_text("Historical · Verified persisted receipt")
+        await expect(restored).to_contain_text("Simulated PAPER result for xyz:GOLD")
+        await restored.get_by_text("Result fingerprint and provenance", exact=True).click()
+        await expect(restored.get_by_label("PAPER result evidence").get_by_text(evidence["result_fingerprint"], exact=True)).to_be_visible()
+        for mode, width in (("Starter", 390), ("Pro", 768), ("Institutional", 1440)):
+            await page.set_viewport_size({"width": width, "height": 950})
+            await page.locator("header").get_by_role("button", name=mode, exact=True).click()
+            await expect(restored).to_contain_text(job)
+            assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        print("PASS persisted GOLD after restart, reload, 429 and three modes/layouts", flush=True)
+        base = await page.evaluate("devicePixelRatio")
+        settings = await page.context.new_page()
+        await settings.goto("chrome://settings/appearance")
+        await settings.get_by_role("combobox", name="Page zoom").select_option("2")
+        await settings.close()
+        await page.bring_to_front()
+        await page.wait_for_function("dpr => devicePixelRatio === dpr * 2", arg=base)
+        assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        await expect(restored).to_be_visible()
+        print("PASS historical result at actual 200% zoom", flush=True)
+        await asyncio.to_thread(set_backend, False)
+        refresh = page.get_by_role("button", name="Refresh jobs", exact=True)
+        await refresh.click()
+        await expect(page.get_by_text("Local research storage is disabled, unavailable or incompatible.")).to_be_visible()
+        await expect(restored).to_have_count(0)
+        original_file.write_bytes(b"corrupt")
+        await asyncio.to_thread(set_backend, True)
+        await wait_for_fixture(page)
+        await page.reload()
+        await history.click()
+        await selector.select_option(job)
+        await expect(page.get_by_text("UNVERIFIABLE · No verified result.", exact=False)).to_be_visible()
+        await expect(restored).to_have_count(0)
+
+        # The real process suite produces these states. Exercise the same UI
+        # for each one without adding a test-only state writer to the app.
+        collection = "http://127.0.0.1:5173/api/v1/research-jobs"
+        actual = await (await page.request.get(collection)).json()
+        retired = next(row for row in actual["jobs"] if row["job_id"] == job)
+        states = (("PREPARED", None, 1), ("RUNNING", "PREPARED", 2), ("CANCELED", "PREPARED", 2),
+                  ("INTERRUPTED", "RUNNING", 3), ("REPLAYABLE", "INTERRUPTED", 4))
+        rows = [dict(retired, job_id=f"{i:032x}", state=state, previous_state=prior, revision=revision)
+                for i, (state, prior, revision) in enumerate(states, 1)]
+        lookups = []
+        page.on("request", lambda r: lookups.append(r.url) if "/research-jobs/" in r.url else None)
+        await page.route(collection + "?*", lambda route: route.fulfill(json=dict(actual, jobs=rows)))
+        await refresh.click()
+        for row in rows:
+            await selector.select_option(row["job_id"])
+            await expect(page.get_by_text(row["state"] + " · No verified result.", exact=False)).to_be_visible()
+            await expect(restored).to_have_count(0)
+        assert not lookups
+        print("PASS offline refresh and five incomplete status fixtures expose no financial output", flush=True)
+        await page.goto("http://127.0.0.1:5173/#/simulation/paper")
+        await expect(run).to_be_disabled()
+        assert not errors and len(runs) == 1, (errors, runs)
+        print("PASS corrupt receipt withdrawn, no auto-run, fresh admission still required", flush=True)
+        await context.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--python", required=True)
@@ -1177,6 +1323,7 @@ def main():
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--advisory-only", action="store_true")
     checks.add_argument("--asset-only", action="store_true")
+    checks.add_argument("--receipts", action="store_true")
     checks.add_argument("--audit4-ha", action="store_true")
     parser.add_argument("--axe", type=Path)
     args = parser.parse_args()
@@ -1184,9 +1331,11 @@ def main():
     env = {**os.environ, "MARKET_DATA_MODE": "DEMO", "EXECUTION_MODE": "PAPER",
            "ENABLE_HYPERLIQUID_TESTNET_ORDERS": "false", "LIVE_OBSERVATIONS_ENABLED": "false",
            "LIVE_STREAMS_ENABLED": "false", "REDIS_ENABLED": "false"}
+    backend_app = ("browser-phase182:audit4_fixture_app" if args.audit4_ha else
+                   "browser-phase182:phase187_fixture_app" if args.receipts else "browser-phase182:fixture_app")
     commands = (
         (ROOT / "backend", [args.python, "-m", "uvicorn",
-                           "browser-phase182:audit4_fixture_app" if args.audit4_ha else "browser-phase182:fixture_app", "--factory",
+                           backend_app, "--factory",
                            "--app-dir", str(ROOT / "frontend/tests"), "--host", "127.0.0.1", "--port", "8000"]),
         (ROOT / "frontend", ["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--strictPort"]),
     )
@@ -1222,15 +1371,27 @@ def main():
 
             yield set_backend
 
+    if args.receipts:
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=args.output.resolve()) as scratch:
+            root = Path(scratch) / "journal"
+            root.mkdir(mode=0o700)
+            env["PHASE1641_FIXTURE_ROOT"] = str(Path(scratch) / "replay")
+            env["RESEARCH_STORE_ROOT"] = str(root)
+            with serve_fixtures() as set_backend:
+                asyncio.run(browser_receipts(args.chromium, set_backend, Path(root)))
+        return
     if args.audit4_ha:
         with serve_fixtures() as set_backend:
             asyncio.run(browser_audit4_check(args.chromium, set_backend))
         return
     if not args.asset_only:
-        with serve_fixtures():
-            if not args.advisory_only:
+        if not args.advisory_only:
+            with serve_fixtures():
                 asyncio.run(browser_check(args.chromium))
                 asyncio.run(browser_risk_check(args.chromium))
+        # Keep the independent advisory workflow on a fresh discovery clock.
+        with serve_fixtures("advisory-" if not args.advisory_only else ""):
             asyncio.run(browser_advisory_check(args.chromium, args.axe))
     if not args.advisory_only:
         with serve_fixtures("asset-" if not args.asset_only else ""):

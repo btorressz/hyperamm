@@ -178,6 +178,10 @@ async function generalizedPaperRequest(
 }
 
 export const api = {
+  researchJobs: (offset: number, signal: AbortSignal) =>
+    historicalRequest<unknown>('/research-jobs?limit=10&offset=' + offset, {signal}, 64_000),
+  researchResult: (id: string, signal: AbortSignal) =>
+    historicalRequest<unknown>('/research-jobs/' + encodeURIComponent(id) + '/result', {signal}, 33_560_000),
   marketSummaries: async (scope: MarketSummaryScope, refresh: boolean, signal?: AbortSignal) => {
     const response = await fetch(API + '/market-universe/market-summaries', {
       method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },

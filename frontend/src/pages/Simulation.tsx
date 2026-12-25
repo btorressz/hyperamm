@@ -1,3 +1,4 @@
+import { ResearchHistory } from "../components/research/ResearchHistory";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useMarketResearchComparisonStore } from '../stores/marketResearchComparison';
@@ -205,6 +206,7 @@ export function Simulation({ workspace, active }: { workspace?: Workspace; activ
           {starter ? 'Guided Research' : 'Generalized PAPER'}
         </button>
       </nav>
+      {active && <ResearchHistory key={workspace} />}
       {(paperVisited || researchView === "generalized") && <div hidden={researchView !== "generalized"}>
         {scenarios.isPending && <p role="status">Loading scenario catalog…</p>}
         {scenarios.isError && <StatusBanner tone="bad">Scenario catalog unavailable.{" "}
