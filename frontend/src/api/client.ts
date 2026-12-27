@@ -17,7 +17,7 @@ import type {
   ResearchCatalog, ResearchProposal, ResearchPreviewResponse, ResearchComparison,
   ResearchMarketCatalog, LiveMarketId, LiveMarketStreamStatus, LiveMarketHistory, LiveProviderHealth, LiveStreamSnapshot,
 } from "../types";
-import type { ReplaySummary, ReplayProvenance, HistoricalReplayRequest, HistoricalReplayResult } from '../types/replay';
+import type { ReplaySummary, ReplayVaultProvenance, HistoricalReplayRequest, HistoricalReplayResult } from '../types/replay';
 import type { AgentName } from '../utils/researchEvidence';
 import type { ScenarioHistoricalRequest, ScenarioHistoricalResponse } from '../types/scenarioReplayComparison';
 import { checkedComparisonResponse } from '../utils/scenarioReplayComparison';
@@ -106,7 +106,14 @@ async function historicalRequest<T>(path:string,init?:RequestInit,limit=64_000_0
     if(response.status===429)throw new Error('Shared research worker busy. Retry after its current job completes; cancelling a browser request does not stop a running job.');
     if(response.status===503)throw new Error('Historical replay vault or research admission unavailable. Configure private local storage in the backend.');
     if(response.status===422){
-      const wire=await readHistoricalJson(response,64000).catch(()=>null) as {detail?:{issues?:unknown[]}}|null;
+      const wire=await readHistoricalJson(response,64000).catch(()=>null) as
+        {detail?:{issues?:unknown[]; integrity_status?:unknown}}|null;
+      switch (wire?.detail?.integrity_status) {
+        case 'DATASET_MISSING': throw new Error('Historical dataset is missing from the local vault.');
+        case 'MANIFEST_MISSING': throw new Error('Required historical integrity manifest is missing.');
+        case 'UNSUPPORTED_VERSION': throw new Error('Historical integrity manifest version is unsupported.');
+        case 'UNVERIFIABLE': throw new Error('Historical vault evidence failed local integrity checks.');
+      }
       const allowedCodes=['INCOMPLETE_FRAME','COMPONENT_TOO_OLD','SHORT_SEGMENT','NO_VIABLE_FRAMES','FRAME_LIMIT','SEGMENT_LIMIT','IDENTITY_MISMATCH'];
       const allowedFields=['order_book','perp_context','mark_price','oracle_price','funding_rate','open_interest_base','positive_l2_sizes'];
       const issues=Array.isArray(wire?.detail?.issues)?wire.detail.issues.slice(0,8).map(raw=>{
@@ -265,7 +272,7 @@ export const api = {
     checkedComparisonResponse(await historicalRequest('/research-comparison/scenario-historical',
       {method:'POST',body:JSON.stringify(body),signal},1_000_000),body),
   historicalReplaySummaries: (signal?:AbortSignal)=>historicalRequest<ReplaySummary[]>('/historical-replay/dataset-summaries',{signal}),
-  historicalReplayProvenance: (id:string,signal?:AbortSignal)=>historicalRequest<ReplayProvenance>('/historical-replay/provenance?dataset_id='+encodeURIComponent(id),{signal}),
+  historicalReplayProvenance: (id:string,signal?:AbortSignal)=>historicalRequest<ReplayVaultProvenance>('/historical-replay/provenance?dataset_id='+encodeURIComponent(id),{signal},16384),
   historicalReplayRun: (body:HistoricalReplayRequest,signal?:AbortSignal)=>historicalRequest<HistoricalReplayResult>('/historical-replay/run',{method:'POST',body:JSON.stringify(body),signal}),
   compareMarketResearch: (body: MarketResearchComparisonRequest, signal?: AbortSignal) =>
     request<MarketResearchComparisonResult>('/research-market-comparison/compare', {method:'POST', body:JSON.stringify(body), signal, cache:'no-store'}),

@@ -1,6 +1,7 @@
 import { exactDecimal } from './orderView';
 import type { HistoricalReplayResult, ReplayArchive, ReplayFrame, ReplayIssue,
-  ReplaySegment, ReplaySummary, ReplayProvenance, PaperResearchAssumptions, HistoricalReplayRequest } from '../types/replay';
+  ReplaySegment, ReplaySummary, ReplayIntegrity, ReplayProvenance, ReplayVaultProvenance,
+  PaperResearchAssumptions, HistoricalReplayRequest } from '../types/replay';
 
 export const REPLAY_MAX_FRAMES = 5000;
 export const REPLAY_MAX_SEGMENTS = 32;
@@ -31,7 +32,8 @@ export function checkedReplaySummaries(input: unknown): ReplaySummary[] {
       !Number.isSafeInteger(x.gap_count) || x.gap_count < 0 || x.gap_count > 1024 ||
       x.authority !== 'NONE' || x.read_only !== true ||
       x.source_authenticated !== false || x.licensing_independently_verified !== false ||
-      x.continuous_history_verified !== false) throw new Error('Invalid historical dataset metadata.');
+      x.continuous_history_verified !== false || !validIntegrity(x.integrity))
+      throw new Error('Invalid historical dataset metadata.');
     seen.add(x.dataset_id);
     return x;
   });
@@ -49,8 +51,15 @@ function decimalKey(v: unknown) {
   const digits = whole.replace(/^0+(?=\d)/, '') + '.' + fraction.replace(/0+$/, '');
   return digits === '0.' ? '0.' : (raw.startsWith('-') ? '-' : '') + digits;
 }
-export function checkedReplayProvenance(x: ReplayProvenance, selected: ReplaySummary): ReplayProvenance {
+function validIntegrity(value: ReplayIntegrity | undefined): boolean {
+  return value === undefined || (!!value && fingerprint(value.canonical_body_sha256) &&
+    ((value.status === 'LEGACY_VALIDATED' && value.manifest_version === null) ||
+     (value.status === 'VERIFIED_MANIFEST' && value.manifest_version === 'phase193-integrity-v1')));
+}
+export function checkedReplayProvenance(x: ReplayVaultProvenance, selected: ReplaySummary): ReplayVaultProvenance {
   if (!validProvenance(x) || x.dataset_fingerprint !== selected.dataset_fingerprint ||
+    !validIntegrity(x.integrity) ||
+    (selected.integrity && x.integrity?.canonical_body_sha256 !== selected.integrity.canonical_body_sha256) ||
     x.source_kind !== selected.source_kind || x.observation_count !== selected.observation_count || x.gap_count !== selected.gap_count)
     throw new Error('Historical provenance does not match selected dataset.');
   return x;

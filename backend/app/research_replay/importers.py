@@ -34,7 +34,13 @@ def open_directory(path):
         yield fd
 
 
-def read_local_file(directory_fd: int, filename: str) -> bytes:
+def file_state(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_nlink,
+            info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def read_local_file(directory_fd: int, filename: str, *, max_bytes=MAX_BYTES,
+                    owner_only=False) -> bytes:
     """Single regular, unlinked-to-others file; bounded read, no FIFO/device wait."""
     if (not isinstance(filename, str) or not filename or filename in (".", "..") or
             "/" in filename or "\\" in filename or "\x00" in filename):
@@ -42,15 +48,18 @@ def read_local_file(directory_fd: int, filename: str) -> bytes:
     fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     try:
         before = os.fstat(fd)
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > MAX_BYTES:
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_size > max_bytes:
             raise ImportValidationError("bounded regular file required")
+        if owner_only and (before.st_uid != os.geteuid() or before.st_mode & 0o077):
+            raise ImportValidationError("owner-only evidence file required")
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            raw = stream.read(MAX_BYTES + 1)
+            raw = stream.read(max_bytes + 1)
         after = os.fstat(fd)
-        if (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-                after.st_size, after.st_mtime_ns, after.st_ctime_ns) or len(raw) != before.st_size:
+        current = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+        if (file_state(before) != file_state(after) or file_state(after) != file_state(current)
+                or len(raw) != before.st_size):
             raise ImportValidationError("file changed during read")
-        if len(raw) > MAX_BYTES:
+        if len(raw) > max_bytes:
             raise ImportValidationError("payload byte limit exceeded")
         return raw
     finally:

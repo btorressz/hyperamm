@@ -6,6 +6,7 @@ from pydantic import AwareDatetime, Field, StrictInt
 
 from app.market_data.live_models import Evidence
 from app.simulation.market_profiles import ResearchPerpMarketId
+from .integrity import HistoricalDatasetIntegrity
 from .models import Fingerprint, HistoricalDataset, Identifier, SourceKind
 
 
@@ -39,3 +40,11 @@ class HistoricalDatasetSummary(Evidence):
             observation_count=len(dataset.observations),
             gap_count=len(dataset.gaps),
         )
+
+
+class HistoricalVaultSummary(HistoricalDatasetSummary):
+    integrity: HistoricalDatasetIntegrity
+
+    @classmethod
+    def for_vault(cls, dataset, integrity):
+        return cls(**HistoricalDatasetSummary.from_dataset(dataset).model_dump(), integrity=integrity)

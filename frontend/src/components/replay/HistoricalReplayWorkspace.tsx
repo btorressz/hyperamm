@@ -51,7 +51,7 @@ export function HistoricalReplayWorkspace() {
   // waiter would leave its admitted worker busy for the immediate replacement.
   const catalog=useQuery({queryKey:['phase164-dataset-summaries',terminalIdentity],queryFn:async()=>checkedReplaySummaries(await api.historicalReplaySummaries()),
     retry:(count,error)=>count<3&&error.message.includes('busy'),retryDelay:500,refetchOnWindowFocus:false});
-  const datasets=catalog.data??[];
+  const datasets=catalog.isError?[]:(catalog.data??[]);
   const item=datasets.find(x=>x.dataset_id===selected)??null;
   const provenance=useQuery({queryKey:['phase164-provenance',terminalIdentity,item?.dataset_id,item?.dataset_fingerprint],
     queryFn:()=>api.historicalReplayProvenance(item!.dataset_id).then(p=>checkedReplayProvenance(p,item!)),
@@ -112,7 +112,8 @@ export function HistoricalReplayWorkspace() {
     {catalog.isError&&<StatusBanner tone="bad">Historical dataset catalog unavailable. Configure the private HISTORICAL_REPLAY_ROOT on the backend, or retry. No live market history is substituted.</StatusBanner>}
     {catalog.isError&&<ResearchDiagnostics error={catalog.error ?? 'Historical storage unavailable (503)'}/>} 
     <ReplayDatasetSelector datasets={datasets} selected={item?.dataset_id??''} onSelect={updateSelected}
-      refreshing={catalog.isFetching} refresh={()=>{resetResult();void catalog.refetch()}}/>
+      refreshing={catalog.isFetching} refresh={()=>{resetResult();void catalog.refetch()}}
+      showIntegrity={!catalog.isFetching&&!provenance.isError&&!error}/>
     {item&&provenance.isError&&<StatusBanner tone="bad">Selected dataset provenance is unavailable or has changed. Reload the catalog before running. <button type="button" disabled={pending||provenance.isFetching} onClick={()=>void provenance.refetch()}>Retry provenance</button></StatusBanner>}
     {item&&provenance.isError&&<ResearchDiagnostics error={provenance.error ?? 'Provenance mismatch'}/>} 
     <ReplayExecutionAssumptions paper={paper} change={updateModel}

@@ -7,9 +7,9 @@ from app.simulation.market_profiles import ResearchPerpMarketMetadata, profile
 from app.simulation.models import stable_fingerprint
 from .adapter import prepare_replay, segment_dataset
 from .contracts import HistoricalReplayRequest, HistoricalReplayResult, ReplaySegmentResult
+from .integrity import HistoricalVaultProvenance
 from .provenance import describe_provenance
 from .storage import HistoricalStorage
-from .summary import HistoricalDatasetSummary
 
 
 def canonical_json(value):
@@ -35,13 +35,12 @@ def catalog(storage_root):
 
 def summaries(storage_root):
     """Catalog only: validated immutable metadata, no raw L2 or file admission."""
-    vault = HistoricalStorage(storage_root)
-    return tuple(HistoricalDatasetSummary.from_dataset(vault.read(identifier))
-                 for identifier in vault.list_ids())
+    return HistoricalStorage(storage_root).summaries()
 
 
 def provenance(storage_root, dataset_id):
-    return describe_provenance(HistoricalStorage(storage_root).read(dataset_id))
+    dataset, integrity = HistoricalStorage(storage_root).inspect(dataset_id)
+    return HistoricalVaultProvenance(**describe_provenance(dataset).model_dump(), integrity=integrity)
 
 
 async def replay(service, *, storage_root, request, strategy, agents, risk):

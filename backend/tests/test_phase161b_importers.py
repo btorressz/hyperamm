@@ -427,8 +427,10 @@ def test_oversized_file_and_mutation_during_read(tmp_path, payload, monkeypatch)
         calls += 1
         result = original(fd)
         if calls == 2:
-            return SimpleNamespace(st_size=result.st_size, st_mtime_ns=result.st_mtime_ns + 1,
-                                   st_ctime_ns=result.st_ctime_ns)
+            fields = ("st_dev", "st_ino", "st_mode", "st_uid", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns")
+            values = {name: getattr(result, name) for name in fields}
+            values["st_mtime_ns"] += 1
+            return SimpleNamespace(**values)
         return result
     monkeypatch.setattr(importers.os, "fstat", changing)
     with pytest.raises(ImportValidationError, match="changed"):
@@ -618,10 +620,10 @@ def test_rollback_preserves_old_data_and_hides_failed_import(vault, payload, mon
         if failure == "link":
             raise OSError("injected publication failure")
         return real_link(*args, **kwargs)
-    def read(fd, name):
+    def read(fd, name, **kwargs):
         if failure == "readback" and name == entry(vault, new.dataset_id).name:
             raise OSError("injected read-back failure")
-        return real_read(fd, name)
+        return real_read(fd, name, **kwargs)
     monkeypatch.setattr(storage.os, "fsync", sync)
     monkeypatch.setattr(storage.os, "link", link)
     monkeypatch.setattr(storage, "read_local_file", read)
@@ -629,7 +631,8 @@ def test_rollback_preserves_old_data_and_hides_failed_import(vault, payload, mon
         vault.save(new)
     assert vault.list_ids() == (old.dataset_id,)
     assert vault.read(old.dataset_id) == old
-    assert sorted(p.name for p in Path(vault.root).iterdir()) == [entry(vault, old.dataset_id).name]
+    path = entry(vault, old.dataset_id)
+    assert set(path.parent.iterdir()) == {path, path.with_suffix(".required"), path.with_suffix(".manifest")}
 
 
 def test_capacity_and_abandoned_stage_are_bounded(vault, payload, monkeypatch):
@@ -663,7 +666,8 @@ def test_identifiers_are_data_never_storage_paths(vault, payload):
     payload["dataset_id"] = "capture/../../outside"
     dataset = vault.save(validate_bytes(wire(payload)))
     assert vault.read(dataset.dataset_id) == dataset
-    assert all(len(p.name) == 69 for p in Path(vault.root).iterdir())
+    path = entry(vault, dataset.dataset_id)
+    assert set(path.parent.iterdir()) == {path, path.with_suffix(".required"), path.with_suffix(".manifest")}
 
 
 def test_no_runtime_modules_import_the_new_boundary():

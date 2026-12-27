@@ -44,8 +44,10 @@
 | Audit 4.0H-D | LOCAL REVIEW | A4-006 qualified public funding and basis validation, and A4-009 selected Explorer Details across filters, pages and expiry. [Acceptance](AUDIT4_HD_ACCEPTANCE.md) |
 | 19.0 | MERGED PR #110 / DESIGN ONLY | Durable research and intent lifecycle state contracts, threat model, SQLite-WAL/owner-only POSIX storage decision and Phase 19.1–19.5 handoff. No frontend, API, store, migrations or signing changes. [Architecture](PHASE19_ARCHITECTURE.md) · [Storage decision](PHASE19_STORAGE_DECISION.md) |
 | 19.1 | MERGED PR #111 · SIGNED TESTNET BLOCKED | Optional Linux SQLite WAL research journal, accepted-result verification after restart and explicit historical restore. [Acceptance](PHASE19_1_ACCEPTANCE.md) |
-| 19.2 | REVIEW CANDIDATE · UNSIGNED FIXTURES | Separate venue-intent journal, write-ahead fences, account inventory quarantine and redacted risk API. [Acceptance](PHASE19_2_ACCEPTANCE.md) |
-| 19.3–19.5 | OPEN | Vault integrity, migration and backup, operator recovery, fault injection and independent acceptance. |
+| 19.2 | MERGED PR #112 · UNSIGNED FIXTURES | Separate venue-intent journal, write-ahead fences, account inventory quarantine and redacted risk API. [Acceptance](PHASE19_2_ACCEPTANCE.md) |
+| 19.3 | DRAFT REVIEW · LOCAL VAULT | Versioned integrity manifests, explicit legacy validation and upgrade, bounded append-only retention, reproducibility and restart checks. [Acceptance](PHASE19_3_ACCEPTANCE.md) |
+| 19.4 | OPEN | Consistent backups and restore, deployment upgrades and rollbacks, and operator recovery presentation. |
+| 19.5 | OPEN | Independent system-wide fault injection and recovery acceptance. |
 
 ## Phase 6 extension points
 

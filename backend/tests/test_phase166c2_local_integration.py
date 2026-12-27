@@ -94,12 +94,15 @@ def test_real_storage_admission_removal_changed_provenance_and_recovery(tmp_path
         assert client.post(PREFIX+'run',json=changed).status_code==422
         assert client.post(PREFIX+'run',content=b' '*65537,headers={'Content-Type':'application/json'}).status_code==413
         assert client.post(PREFIX+'run',json={**request,'max_frames':5001}).status_code==422
-        filename=next(root.glob('*.json'));raw=filename.read_bytes();filename.unlink()
-        assert client.get(PREFIX+'dataset-summaries').json()==[]
-        assert client.post(PREFIX+'run',json=request).status_code==422
-        filename.write_bytes(raw);filename.chmod(0o600);filename.write_bytes(b'{}')
+        filename=next(root.glob('*.json'));raw=filename.read_bytes()
+        offline=tmp_path/'offline-dataset.json';filename.rename(offline)
+        for lost in (client.get(PREFIX+'dataset-summaries'), client.post(PREFIX+'run',json=request)):
+            assert lost.status_code==422 and lost.headers['cache-control']=='no-store'
+            assert lost.json()=={'detail':{'integrity_status':'DATASET_MISSING'}}
+        offline.rename(filename);filename.write_bytes(b'{}')
         invalid=client.get(PREFIX+'dataset-summaries')
         assert invalid.status_code==422 and str(root) not in invalid.text
+        assert invalid.json()=={'detail':{'integrity_status':'UNVERIFIABLE'}}
         filename.write_bytes(raw);root.chmod(0o755)
         try:assert client.get(PREFIX+'dataset-summaries').status_code==422
         finally:root.chmod(0o700)

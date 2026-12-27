@@ -42,7 +42,7 @@ export function ScenarioReplayComparisonWorkspace({receipt:serverReceipt,evidenc
   const session=useTerminalStore(s=>(s.terminal?.process_id??'')+':'+(s.terminal?.session_id??'')+':'+s.wsState);
   const catalog=useQuery({queryKey:['phase164-dataset-summaries',session],queryFn:async()=>checkedReplaySummaries(await api.historicalReplaySummaries()),retry:retryMetadata,retryDelay:500,refetchOnWindowFocus:false});
   const scenarios=useQuery({queryKey:['simulation-scenarios'],queryFn:api.simulationScenarios,retry:false});
-  const datasets=catalog.data??[],item=datasets.find(x=>x.dataset_id===selected)??null;
+  const datasets=catalog.isError?[]:(catalog.data??[]),item=datasets.find(x=>x.dataset_id===selected)??null;
   const provenance=useQuery({queryKey:['phase164-provenance',session,item?.dataset_id,item?.dataset_fingerprint],
     queryFn:()=>api.historicalReplayProvenance(item!.dataset_id).then(p=>checkedReplayProvenance(p,item!)),
     enabled:!!item&&!pending&&!catalog.isFetching&&!catalog.isError,retry:retryMetadata,retryDelay:500,staleTime:Infinity,refetchOnWindowFocus:false});
@@ -108,7 +108,8 @@ export function ScenarioReplayComparisonWorkspace({receipt:serverReceipt,evidenc
       {catalog.isError&&<StatusBanner tone="bad">Historical dataset catalog unavailable. Configure the private backend vault and retry.</StatusBanner>}
       {catalog.isError&&<ResearchDiagnostics error={catalog.error ?? 'Historical storage unavailable (503)'}/>} 
       <ReplayDatasetSelector datasets={datasets} selected={selected} onSelect={update(setSelected)} refreshing={catalog.isFetching}
-        refresh={()=>{invalidate();setResponse(null);void catalog.refetch()}}/>
+        refresh={()=>{invalidate();setResponse(null);void catalog.refetch()}}
+        showIntegrity={!catalog.isFetching&&!provenance.isError&&!error}/>
       {provenance.isError&&<ResearchDiagnostics error={provenance.error ?? 'Historical provenance mismatch'}/>} 
       <ReplayExecutionAssumptions paper={paper} change={p=>{invalidate();setPaper(p)}} sizeDecimals={size} setSizeDecimals={update(setSize)}
         maxFrames={maxFrames} setMaxFrames={update(setMaxFrames)} maxAge={age} setMaxAge={update(setAge)} maxInterval={interval} setMaxInterval={update(setInterval)}/>

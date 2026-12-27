@@ -2,7 +2,7 @@
 
 Reuses Phase 15.3–15.5B process ownership, Playwright and fixture-backend pattern.
 """
-import argparse,asyncio,json,os,re,signal,subprocess,tempfile,time
+import argparse,asyncio,hashlib,json,os,re,signal,subprocess,tempfile,time
 from pathlib import Path
 from playwright.async_api import async_playwright
 ROOT=Path(__file__).resolve().parents[2]
@@ -45,7 +45,19 @@ async def main(args):
             }
             return r;};""")
         page.on('pageerror',lambda e:report['page_errors'].append(str(e)))
-        page.on('console',lambda m:report['console_errors'].append(m.text) if m.type=='error' else None)
+        restarting = False
+        report['restart_console_errors'] = []
+        def record_console(message):
+            if message.type != 'error':
+                return
+            if restarting and message.text == (
+                "WebSocket connection to 'ws://127.0.0.1:5173/ws/terminal' failed: "
+                "Connection closed before receiving a handshake response"
+            ):
+                report['restart_console_errors'].append(message.text)
+            else:
+                report['console_errors'].append(message.text)
+        page.on('console', record_console)
         page.on('request',lambda r:report['requests'].append({'method':r.method,'path':r.url.split('5173')[-1]}) if r.method in ('POST','PUT','PATCH','DELETE') else None)
         page.on('response', lambda r: report['responses'].append({'method': r.request.method,
             'path': r.url.split('/api/v1/', 1)[1].split('?')[0], 'status': r.status})
@@ -94,6 +106,7 @@ async def main(args):
         await studio.get_by_role('heading',name='Historical Replay Studio',exact=True).wait_for()
         await page.evaluate("()=>{const e=document.createElement('div');e.textContent='GENERATED HISTORICAL FIXTURES · NOT LIVE EXCHANGE ACCEPTANCE';e.style='position:fixed;bottom:0;left:0;right:0;background:#653f08;color:white;z-index:9999;padding:6px;text-align:center;font:12px sans-serif';document.body.appendChild(e)}")
         await select();before=await status();receipt=await run()
+        await studio.get_by_text('Manifest verified · phase193-integrity-v1', exact=True).wait_for()
         assert receipt['segments'][0]['fill_count']==0
         assert await studio.locator('.replayColumns canvas').count()>0
         await studio.get_by_role('region',name='Historical retained L2 book',exact=True).wait_for()
@@ -102,6 +115,37 @@ async def main(args):
         assert 'Unavailable' in await studio.inner_text()
         after=await status();assert before['authority']==after['authority'] and after['subscriptions']==0
         passed('Navigation and baseline HTTP PAPER replay work with no operational terminal connection; zero fills, missing metrics, retained chart/L2 and isolation')
+        fixture_root = Path(env['PHASE1641_FIXTURE_ROOT'])
+        basename = hashlib.sha256(b'BTC-complete-fixture').hexdigest()
+        body = fixture_root / 'vault' / (basename + '.json')
+        legacy_root = fixture_root / 'legacy'
+        legacy_root.mkdir(mode=0o700)
+        legacy_body = legacy_root / body.name
+        legacy_body.touch(mode=0o600)
+        legacy_body.write_bytes(body.read_bytes())
+        refresh = studio.get_by_role('button', name='Refresh catalog', exact=True)
+        await control(storage='legacy')
+        await refresh.press('Enter')
+        await studio.get_by_text('Legacy dataset validated', exact=True).wait_for()
+        assert await run() == receipt
+        await control(storage='vault')
+        await refresh.press('Enter')
+        await studio.get_by_text('Manifest verified · phase193-integrity-v1', exact=True).wait_for()
+        manifest = body.with_suffix('.manifest')
+        saved = manifest.read_bytes()
+        try:
+            manifest.write_bytes(b'{"truncated":')
+            await refresh.press('Enter')
+            await studio.get_by_role('alert', name='Research diagnostics').filter(
+                has_text='Historical vault evidence failed integrity checks').wait_for()
+            assert await studio.get_by_role('button', name='Run Historical PAPER Replay', exact=True).is_disabled()
+            assert await studio.get_by_text('Manifest verified · phase193-integrity-v1', exact=True).count() == 0
+        finally:
+            manifest.write_bytes(saved)
+        await refresh.press('Enter')
+        await select()
+        assert await run() == receipt
+        passed('Keyboard refresh reads legacy and manifest states, rejects corrupt evidence, and reproduces the receipt after recovery')
         for m in ('ETH','SOL','BTC'):
             await select(m);result=await run();assert result['request']['market']==m
         passed('BTC/ETH/SOL selections verify actual catalog/provenance and market-specific backend results')
@@ -158,6 +202,7 @@ async def main(args):
             overflow=await page.evaluate('({width:innerWidth,scroll:document.documentElement.scrollWidth})')
             assert overflow['scroll']<=width+1,overflow
             chart=await studio.locator('.replayColumns .historyChart').bounding_box();assert chart and chart['width']>100 and chart['width']<=width
+            assert await studio.get_by_text('Manifest verified · phase193-integrity-v1', exact=True).is_visible()
             await shot(f'fixture-modeled-gap-{width}.png')
             report['viewports'].append({**overflow,'chart_width':chart['width'],'classification':'PASS'})
         passed('1920/1440/1024/768/390 widths resize actual charts with no horizontal page overflow')
@@ -215,6 +260,7 @@ async def main(args):
         await studio.get_by_text('Historical dataset catalog unavailable.',exact=False).wait_for();await shot('fixture-disabled-503.png')
         await control(storage='vault');await studio.get_by_role('button',name='Refresh catalog',exact=True).click();await select();await run()
         passed('Empty vault, storage-disabled 503 and explicit refresh recovery retire removed dataset results')
+        restarting = True
         stop(server)
         await studio.get_by_role('button',name='Run Historical PAPER Replay',exact=True).click()
         await studio.get_by_role('alert',name='Research diagnostics').filter(
@@ -225,6 +271,7 @@ async def main(args):
         await control(terminal=True)
         async with asyncio.timeout(20):
             while not await page.evaluate("async()=>!!(await import('/src/stores/terminal.ts')).useTerminalStore.getState().terminal"):await asyncio.sleep(.1)
+        restarting = False
         await workspaces.get_by_role('button',name='Scenario & optimization',exact=True).click()
         await page.get_by_label('Frames',exact=True).fill('3')
         await page.get_by_role('button',name='Run Simulation',exact=True).click()
