@@ -43,8 +43,9 @@
 | Audit 4.0H-C | LOCAL REVIEW · OFFICIAL SOAK OPEN | A4-003 native stream recovery, A4-004 weighted public provider budget and A4-008 operational callback ingress. A4-006 and A4-009 move to H-D. [Acceptance](AUDIT4_HC_ACCEPTANCE.md) |
 | Audit 4.0H-D | LOCAL REVIEW | A4-006 qualified public funding and basis validation, and A4-009 selected Explorer Details across filters, pages and expiry. [Acceptance](AUDIT4_HD_ACCEPTANCE.md) |
 | 19.0 | MERGED PR #110 / DESIGN ONLY | Durable research and intent lifecycle state contracts, threat model, SQLite-WAL/owner-only POSIX storage decision and Phase 19.1–19.5 handoff. No frontend, API, store, migrations or signing changes. [Architecture](PHASE19_ARCHITECTURE.md) · [Storage decision](PHASE19_STORAGE_DECISION.md) |
-| 19.1 | LOCAL REVIEW · SIGNED TESTNET BLOCKED | Optional Linux SQLite WAL research journal, accepted-result verification after restart and explicit historical restore. [Acceptance](PHASE19_1_ACCEPTANCE.md) |
-| 19.2–19.5 | OPEN | Unsigned venue reconciliation, vault integrity, migration and backup, operator recovery, fault injection and independent acceptance. |
+| 19.1 | MERGED PR #111 · SIGNED TESTNET BLOCKED | Optional Linux SQLite WAL research journal, accepted-result verification after restart and explicit historical restore. [Acceptance](PHASE19_1_ACCEPTANCE.md) |
+| 19.2 | REVIEW CANDIDATE · UNSIGNED FIXTURES | Separate venue-intent journal, write-ahead fences, account inventory quarantine and redacted risk API. [Acceptance](PHASE19_2_ACCEPTANCE.md) |
+| 19.3–19.5 | OPEN | Vault integrity, migration and backup, operator recovery, fault injection and independent acceptance. |
 
 ## Phase 6 extension points
 

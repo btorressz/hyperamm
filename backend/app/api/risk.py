@@ -1,12 +1,17 @@
 from app.diagnostics import sanitize_public_payload, sanitize_public_text
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from app.dependencies import runtime
+from app.recovery.venue_journal import blocked_status
 router=APIRouter(tags=["risk"])
 
 @router.get("/risk")
-async def risk(rt=Depends(runtime)):
+async def risk(response: Response, rt=Depends(runtime)):
+    response.headers["Cache-Control"] = "no-store"
     payload=rt.risk.model_dump(mode="json")
     payload["firewall"]=rt.risk_firewall_payload()
+    journal = rt.venue_intent_journal
+    payload["venue_intent_journal"] = (journal.diagnostics() if journal is not None
+                                       else blocked_status(configured=rt.venue_intent_configured))
     if rt.execution is rt.testnet:
         payload["venue_reconciliation"] = {
             "state": rt.testnet.reconciliation_readiness,

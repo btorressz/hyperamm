@@ -1,6 +1,8 @@
 # HyperAMM — Project Summary
 
-> **Phase 19.1 review candidate · December 25, 2026.** Local PAPER, comparisons, Replay and native portfolio results can survive a backend restart when the operator configures private Linux storage. Open **Restore previous research** in Simulation or Portfolio to inspect verified evidence. Historical results grant no permissions. [Configuration, tests and limits](docs/PHASE19_1_ACCEPTANCE.md)
+> **Phase 19.2 review candidate.** A separate local venue journal preserves order and cancellation uncertainty across restart. Unsigned account inventory checks quarantine unrecognized orders. The local risk API exposes recovery status. Signed TESTNET remains blocked. [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
+
+> **Phase 19.1 · merged in PR #111.** Local PAPER, comparisons, Replay and native portfolio results can survive a backend restart when the operator configures private Linux storage. Open **Restore previous research** in Simulation or Portfolio to inspect verified evidence. Historical results grant no permissions. [Configuration, tests and limits](docs/PHASE19_1_ACCEPTANCE.md)
   
 > Adaptive virtual AMM, market-making, risk, simulation, accounting, and operator-terminal research system for Hyperliquid.
 

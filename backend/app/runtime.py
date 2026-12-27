@@ -54,6 +54,8 @@ class HyperAmmRuntime:
             provider_budget=self._provider_budget,
         )
         self.paper = PaperExecutionAdapter()
+        self.venue_intent_journal = None
+        self.venue_intent_configured = settings.venue_intent_store_root is not None
         self.testnet = HyperliquidTestnetExecutionAdapter(
             enabled=settings.enable_hyperliquid_testnet_orders,
             private_key=settings.hyperliquid_private_key,

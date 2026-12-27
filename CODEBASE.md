@@ -66,7 +66,11 @@ Source timestamps and local receipt timestamps have different meanings. Public m
 
 **Explorer limits:** Qualified identity includes network, DEX namespace, source coin, market ordinal, catalog generation/fingerprint, listing and precision. A November 2026 audit snapshot observed 570 records, 354 listed perpetuals and 11 namespaces (Core plus 10 DEXs); this is **historical**, not guaranteed continuously current support. The observed full TESTNET discovery inventory exceeded the 64-namespace guard. The public summary batch is capped at 13 including an off-page selected market; source clock is local server receipt, not independently verified exchange event time.
 
-### Phase 19.0 recovery architecture and future implementation seams
+### Current local recovery
+
+[Phase 19.1](docs/PHASE19_1_ACCEPTANCE.md) owns accepted research receipts and the historical readback routes. [Phase 19.2](docs/PHASE19_2_ACCEPTANCE.md) adds an independent owner-only SQLite intent journal, unsigned account inventory fixtures and passive diagnostics in `GET /api/v1/risk`. Restored venue identities stay quarantined. Signing and qualified account accounting remain separate gates.
+
+### Phase 19.0 recovery design at merge
 
 [Phase 19.0 / PR #110](https://github.com/btorressz/hyperamm/pull/110) merged December 21, 2026, **architecture-only**. Do not mistake the following interfaces for installed recovery services.
 
@@ -84,7 +88,7 @@ Source timestamps and local receipt timestamps have different meanings. Public m
 
 The data classes are: **(1)** authoritative intent and uncertainty evidence; **(2)** immutable accepted historical research result; **(3)** admitted local historical dataset; **(4)** operational finance/account state requiring independent reconciliation; **(5)** disposable caches/UI/Redis. Redis and the terminal history are **not authoritative durable journals**. Persisted `COMPLETED` must only follow immutable receipt commit and readback; an interrupted worker remains interrupted/unverifiable, never silently successful. A journal must record `MAY_HAVE_SENT` before an external call, but this cannot guarantee **exactly-once venue effects**. A local hash does not authenticate an exchange or confer licensing rights.
 
-**Phase 19.1:** durable completed PAPER/Replay/portfolio receipts with restart-safe historical readback. **Phase 19.2:** intent/quarantine journal under unsigned fixtures. **Phase 19.3:** historical vault manifests and integrity/migrations. **Phase 19.4:** deployment, controlled upgrade, backups, restore/status presentation. **Phase 19.5:** process-kill, corruption, failure and rollback acceptance. No Phase 19.1–19.5 implementation has yet been merged at this review cutoff. Signed venue acceptance is separately authorized later, not part of Phase 19.0.
+**Phase 19.1:** durable completed PAPER/Replay/portfolio receipts with restart-safe historical readback. **Phase 19.2:** intent/quarantine journal under unsigned fixtures. **Phase 19.3:** historical vault manifests and integrity/migrations. **Phase 19.4:** deployment, controlled upgrade, backups, restore/status presentation. **Phase 19.5:** process-kill, corruption, failure and rollback acceptance. This paragraph describes the Phase 19.0 review cutoff. Signed venue acceptance is separately authorized later, not part of Phase 19.0.
 
 ### Source navigation for the next developer
 
