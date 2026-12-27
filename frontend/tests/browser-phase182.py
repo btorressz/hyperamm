@@ -592,7 +592,8 @@ async def browser_advisory_check(chromium, axe):
             await panel.get_by_role("textbox", name="Synthetic reference price").fill("3000")
             await panel.get_by_role("combobox", name="PAPER scenario").select_option("HIGH_VOLATILITY")
             await panel.get_by_role("checkbox", name="Apply hypothetical funding", exact=False).check()
-            await panel.get_by_role("button", name="Check PAPER eligibility").click()
+            check = panel.get_by_role("button", name="Check PAPER eligibility")
+            await check.click()
             run = panel.get_by_role("button", name="Run local PAPER")
             await expect(run).to_be_enabled()
             await run.click()
@@ -667,7 +668,12 @@ async def browser_advisory_check(chromium, axe):
             await page.clock.install()
             await page.clock.fast_forward(61_000)
             await expect(quote.get_by_role("table")).to_have_count(0)
-            await expect(quote.get_by_text("Advisory evidence expired", exact=False).first).to_be_visible()
+            # Discovery can retire the entire advisory region before its own timer renders.
+            expiry = quote.get_by_text("Advisory evidence expired", exact=False).or_(
+                panel.get_by_text("Discovery metadata expired.", exact=False))
+            await expect(expiry.first).to_be_visible()
+            await expect(check).to_be_disabled()
+            await expect(run).to_be_disabled()
             assert not await panel.get_by_role("button", name=re.compile(r"Trade|Submit order|Execute live|Sign wallet", re.I)).count()
             assert not errors, errors
             assert writes and all(re.search(r"/(generalized-paper/(eligibility|run)|market-universe/advisory)$", url) for url in writes)

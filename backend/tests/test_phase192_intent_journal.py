@@ -58,14 +58,19 @@ def child(root, boundary, *, killed=False):
 
 
 @pytest.mark.parametrize(("boundary", "before", "after", "calls", "pending", "unmanaged", "missing"), [
+    ("before_prepare", None, None, [], 0, 0, 0),
     ("prepared", "PREPARED", "PREPARED", [], 0, 0, 0),
     ("fence", "MAY_HAVE_SENT", "MAY_HAVE_SENT", [], 0, 0, 1),
     ("issued", "MAY_HAVE_SENT", "OPEN", ["submit"], 0, 0, 0),
+    ("before_ack_commit", "MAY_HAVE_SENT", "OPEN", ["submit"], 0, 0, 0),
     ("ack", "ACKNOWLEDGED", "OPEN", ["submit"], 0, 0, 0),
+    ("inventory_read", "ACKNOWLEDGED", "OPEN", ["submit"], 0, 0, 0),
+    ("close_checkpoint", "ACKNOWLEDGED", "OPEN", ["submit"], 0, 0, 0),
     ("cancel_pending", "CANCEL_PENDING", "CANCEL_PENDING", ["submit"], 0, 0, 0),
     ("cancel_fence", "CANCEL_MAY_HAVE_SENT", "OPEN", ["submit"], 0, 0, 0),
     ("cancel_lost", "CANCEL_MAY_HAVE_SENT", "CANCELLED", ["submit", "cancel"], 1, 0, 0),
     ("partial", "PARTIALLY_FILLED", "PARTIALLY_FILLED", ["submit"], 1, 0, 0),
+    ("before_partial_commit", "ACKNOWLEDGED", "PARTIALLY_FILLED", ["submit"], 1, 0, 0),
     ("terminal_fill", "PARTIALLY_FILLED", "FILLED", ["submit"], 1, 0, 0),
     ("empty", None, None, [], 0, 1, 0),
 ])
@@ -442,6 +447,8 @@ def test_application_risk_diagnostics_are_passive(root, monkeypatch):
     with TestClient(main.app) as client:
         assert client.get("/api/v1/risk").json()["venue_intent_journal"]["integrity"] == "UNAVAILABLE"
         assert client.get(f"/api/v1/research-jobs/{job}/result").json()["result"] == result.json()
+        assert client.get("/api/v1/recovery/status").json()["stores"]["research"]["code"] == "ROOTS_OVERLAP"
+        assert client.post("/api/v1/simulation/run", json={"frames": 4}).status_code == 503
     with ResearchJournal(research):
         assert child(root, "restore_unchecked")["states"] == ["MAY_HAVE_SENT"]
 

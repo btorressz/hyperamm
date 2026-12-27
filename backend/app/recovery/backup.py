@@ -82,19 +82,34 @@ def _inode(info):
     return info.st_dev, info.st_ino
 
 
+def overlapping_paths(paths, *, tolerate_unavailable=False):
+    """Compare configured names and any available directory identities."""
+    roots = []
+    overlaps = set()
+    for path in paths:
+        identity = None
+        ancestry = set()
+        try:
+            with pinned_directory(path) as fd:
+                identity = _inode(os.fstat(fd))
+            ancestry = {_inode(parent.stat(follow_symlinks=False)) for parent in path.parents}
+        except FileNotFoundError:
+            pass  # A restore may be the only copy left after an original volume is lost.
+        except (OSError, ValueError):
+            if not tolerate_unavailable:
+                raise
+        for previous, previous_identity, previous_ancestry in roots:
+            if (path == previous or previous in path.parents or path in previous.parents
+                    or (identity is not None and identity == previous_identity)
+                    or identity in previous_ancestry or previous_identity in ancestry):
+                overlaps.update((path, previous))
+        roots.append((path, identity, ancestry))
+    return overlaps
+
+
 def disjoint(paths):
     """Reject nesting through either normal paths or aliased directory inodes."""
-    roots = []
-    for path in paths:
-        with pinned_directory(path) as fd:
-            identity = _inode(os.fstat(fd))
-        ancestry = set()
-        for parent in path.parents:
-            ancestry.add(_inode(parent.stat(follow_symlinks=False)))
-        for previous, previous_ancestry in roots:
-            require(identity != previous and identity not in previous_ancestry
-                    and previous not in ancestry, "ROOTS_OVERLAP")
-        roots.append((identity, ancestry))
+    require(not overlapping_paths(paths), "ROOTS_OVERLAP")
 
 
 def _entries(fd, cap):

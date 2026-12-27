@@ -198,6 +198,8 @@ def main():
         if boundary == "empty":
             venue.save({"open": [row(coin="xyz:GOLD", cloid=None)], "terminal": {}, "calls": []})
             kill()
+        if boundary == "before_prepare":
+            kill()
         journal.prepare(INTENT, order())
         if boundary == "held":
             worker = FixtureWorker(journal)
@@ -246,9 +248,17 @@ def main():
                 venue.send()
                 kill()
             submit(journal, send_then_kill)
+        if boundary == "before_ack_commit":
+            journal.observe = kill
         submit(journal, venue.send)
         if boundary == "ack":
             kill()
+        if boundary == "inventory_read":
+            venue.frontend_open_orders = kill
+            reconcile_fixture(journal, venue, ADDRESS, binding(venue))
+        if boundary == "close_checkpoint":
+            journal._checkpoint = kill
+            return
         if boundary == "cancel_pending":
             journal.advance_local(INTENT, "CANCEL_PENDING")
             kill()
@@ -259,8 +269,10 @@ def main():
                 venue.cancel(oid)
                 kill()
             cancel(journal, venue, transport=cancel_then_kill)
-        if boundary in {"partial", "terminal_fill"}:
+        if boundary in {"partial", "terminal_fill", "before_partial_commit"}:
             venue.save(venue.read() | {"open": [row(sz="0.004")]})
+            if boundary == "before_partial_commit":
+                journal._write = kill
             reconcile_fixture(journal, venue, ADDRESS, binding(venue))
             if boundary == "terminal_fill":
                 sleep(.002)

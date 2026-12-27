@@ -8,7 +8,7 @@ import {
   ReferenceSourcesPanel,
   RiskFirewallPanel,
 } from "../components/RiskFirewallPanel";
-export function Risk({ t, historical }: { t: TerminalState; historical: boolean }) {
+export function Risk({ t, historical, readOnly = false }: { t: TerminalState; historical: boolean; readOnly?: boolean }) {
   return (
     <>
       <section className="panel pagePanel">
@@ -30,7 +30,7 @@ export function Risk({ t, historical }: { t: TerminalState; historical: boolean 
               {t.risk.kill_switch_active ? "ACTIVE" : "READY"}
             </strong>
           </div>
-          <ControlActions t={t} historical={historical} />
+          {!readOnly && <ControlActions t={t} historical={historical} />}
         </div>
         <div className="riskList">
           <p>
