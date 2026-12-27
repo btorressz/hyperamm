@@ -148,3 +148,28 @@
     padding: 10px;
   }
 }
+
+.recoveryContent {
+  padding: 0 14px 14px;
+}
+
+.recoveryGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  gap: 12px;
+}
+
+.recoveryGrid > .researchInset {
+  margin: 0;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+}
+
+.recoveryPanel .researchInset {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.recoveryPanel .researchInset h3 {
+  margin: 0 0 0.5rem;
+}

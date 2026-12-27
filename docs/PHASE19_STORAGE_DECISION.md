@@ -1,5 +1,7 @@
 # ADR-19.0 — Proposed Local Journal and Immutable Evidence Storage
 
+> **Phase 19.4 implementation.** Backup accepts checkpointed SQLite databases with exact matching witnesses and independently verifies the historical bundles. Each copy reopens through the existing domain validators. Revision 1 schemas are unchanged and the rehearsal uses a separate private copy. [Operator runbook](PHASE19_RECOVERY_RUNBOOK.md)
+
 > **Phase 19.3 decision.** Use a narrowly recognized in-root layout for historical dataset requirements and manifests. The same pinned directory and lock cover all three historical artifacts. A durable per-dataset requirement precedes new body publication and prevents an interrupted manifest commit from appearing legacy. Both SQLite stores keep their own roots and lifecycles. [Publication protocol and recovery limits](PHASE19_3_ACCEPTANCE.md)
 
 > **December 25, 2026 update.** [Phase 19.1 implementation and acceptance](PHASE19_1_ACCEPTANCE.md) covers the opt-in local research journal and historical receipt reader. The [Phase 19.2 review candidate](PHASE19_2_ACCEPTANCE.md) adds a separate venue-intent store and unsigned reconciliation. The original Phase 19.0 design record follows.

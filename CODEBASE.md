@@ -1,5 +1,7 @@
 # HyperAMM — Codebase & Repository Guide
 
+Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /api/v1/recovery/status`. Backup holds the original directory leases in research, venue, historical order. Immutable readers share the existing schema, event-chain and historical-vault validators. Restored generations open only for read-only review. [Implementation and acceptance](docs/PHASE19_4_ACCEPTANCE.md)
+
 ## Phase 19.1 implementation map · review candidate
 
 | Entry point | Responsibility |

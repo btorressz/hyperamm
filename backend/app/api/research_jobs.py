@@ -58,6 +58,8 @@ def read(store, job_id=None, result=False, limit=10, offset=0):
 
 async def lookup(request, *args, **kwargs):
     state = request.app.state
+    if getattr(state, "recovery_draining", False):
+        return response({"code": "DRAINING"}, 503)
     if state.research_journal is None:
         return response({"code": "STORE_DISABLED"}, 503)
     # Shield actual reads so a disconnected client cannot grow the executor queue.

@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     venue_intent_journal_id: str | None = Field(default=None, repr=False, exclude=True)
     venue_intent_account_fingerprint: str | None = Field(default=None, repr=False, exclude=True)
     research_store_root: str | None = Field(default=None, repr=False, exclude=True)
+    recovery_backup_root: str | None = Field(default=None, repr=False, exclude=True)
+    recovery_restore_root: str | None = Field(default=None, repr=False, exclude=True)
     historical_replay_root: str | None = Field(default=None, repr=False, exclude=True)
     # Trusted local operator input. Never included in agent/public snapshots.
     predictive_model_artifact_path: str | None = Field(default=None, repr=False, exclude=True)

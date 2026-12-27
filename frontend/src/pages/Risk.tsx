@@ -1,3 +1,4 @@
+import { pageHref } from "../utils/navigation";
 import { YahooObservationPanel } from "../components/YahooObservationPanel";
 import { ControlActions } from "../components/QuickStrategyControl";
 import { Panel, Metrics } from "../components/TerminalPrimitives";
@@ -19,6 +20,7 @@ export function Risk({ t, historical }: { t: TerminalState; historical: boolean 
           Risk and authorization evidence was captured at <time dateTime={t.emitted_at}>{timestamp(t.emitted_at)}</time>.
           {" "}Waiting for a fresh terminal snapshot from the current session.
         </p>}
+        <p><a href={pageHref("Settings")}>Recovery and storage in Settings</a></p>
         <div className="riskHero">
           <div>
             <small>{historical ? "Last manual kill status" : "Manual kill switch"}</small>

@@ -1,3 +1,4 @@
+import type { RecoveryReport } from "../components/settings/RecoveryStatus";
 import { checkedMarketSummaries, marketSummariesByteLimit, type MarketSummaryScope } from '../utils/marketSummaries';
 import type {PortfolioDraft,Preview,TerminalRequest,TerminalResult} from '../types/portfolioResearch';
 import type {
@@ -185,6 +186,14 @@ async function generalizedPaperRequest(
 }
 
 export const api = {
+  recoveryStatus: async (signal: AbortSignal): Promise<RecoveryReport> => {
+    const report = await historicalRequest<RecoveryReport>('/recovery/status', {signal, cache: 'no-store'}, 8192);
+    if (report?.contract_version !== "phase194-status-v1" ||
+        !report.stores?.research || !report.stores?.historical || !report.stores?.venue || !report.backup) {
+      throw new Error("Recovery status contract unavailable.");
+    }
+    return report;
+  },
   researchJobs: (offset: number, signal: AbortSignal) =>
     historicalRequest<unknown>('/research-jobs?limit=10&offset=' + offset, {signal}, 64_000),
   researchResult: (id: string, signal: AbortSignal) =>

@@ -116,6 +116,8 @@ python -m pytest -q -rs --tb=short
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers
 ```
 
+For private store provisioning, coordinated backups, staged restore and upgrades, see the [Phase 19 recovery runbook](docs/PHASE19_RECOVERY_RUNBOOK.md).
+
 API: `http://127.0.0.1:8000` · interactive local OpenAPI: `http://127.0.0.1:8000/docs`.
 
 ### Frontend
