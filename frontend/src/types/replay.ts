@@ -2,6 +2,12 @@ import type { ResearchVaultConfig, SimulationResult } from './index';
 
 export type ReplayMarket = 'BTC' | 'ETH' | 'SOL';
 export type ReplaySourceKind = 'RECORDED_NATIVE' | 'SYNTHETIC_FIXTURE';
+export type ReplayIntegrity = {
+  canonical_body_sha256: string;
+} & (
+  | { status: 'LEGACY_VALIDATED'; manifest_version: null }
+  | { status: 'VERIFIED_MANIFEST'; manifest_version: 'phase193-integrity-v1' }
+);
 export type ReplaySummary = {
   contract_version: 'phase16-replay-v1'; dataset_id: string; dataset_fingerprint: string;
   market: ReplayMarket; source_kind: ReplaySourceKind;
@@ -9,6 +15,7 @@ export type ReplaySummary = {
   observation_count: number; gap_count: number; source_authenticated: false;
   licensing_independently_verified: false; continuous_history_verified: false;
   read_only: true; authority: 'NONE';
+  integrity?: ReplayIntegrity;
 };
 export type ReplayProvenance = {
   contract_version: 'phase16-replay-v1'; dataset_fingerprint: string;
@@ -18,6 +25,7 @@ export type ReplayProvenance = {
   observation_count: number; l2_count: number; verified_l2_event_time_count: number;
   perp_context_count: number; gap_count: number; limitations: string[];
 };
+export type ReplayVaultProvenance = ReplayProvenance & { integrity?: ReplayIntegrity };
 export type ReplayLevel = { price: string; size: string; order_count: number };
 export type ReplayObservation = {
   market: ReplayMarket; kind: 'L2' | 'PERP_CONTEXT'; sequence: number;

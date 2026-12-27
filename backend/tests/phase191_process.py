@@ -13,6 +13,7 @@ from app.main import app, settings
 from app.market_data.market_universe_discovery import MarketUniverseDiscovery, DiscoveryFailure
 from app.recovery import files
 from app.recovery.journal import ResearchJournal
+from app.simulation.engine import SimulationEngine
 from app.simulation.service import SimulationService
 
 boundary = sys.argv[1]
@@ -68,6 +69,7 @@ def run():
     files.publish = fault
     if boundary == "restore":
         SimulationService.run_scenario = forbidden
+        SimulationEngine.run = forbidden
     with TestClient(app) as client:
         state = app.state
         session = [state.runtime.terminal_service.process_id, state.runtime.terminal_service.session_id]
@@ -83,6 +85,12 @@ def run():
                     values[key] = response.json()["result"]
                 else:
                     assert response.status_code == 409 and "result" not in response.json()
+            if settings.historical_replay_root:
+                prior = next(body for body in values.values() if body.get("replay_version"))
+                failed = client.post("/api/v1/historical-replay/run", json=prior["request"])
+                assert failed.status_code == 422 and failed.json() == {
+                    "detail": {"integrity_status": "DATASET_MISSING"},
+                }
             return [session, jobs, values]
         if boundary == "full":
             assert client.post("/api/v1/simulation/run", json={"frames": 4}).status_code == 503

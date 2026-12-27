@@ -8,6 +8,12 @@ from pydantic import Field, StrictInt
 from app.market_data.live_models import Evidence
 from .models import HistoricalDataset, Fingerprint, SourceKind
 
+SourceEventTimePolicy = Literal[
+    "RECORDED_L2_VERIFIED_CONTEXT_RECEIPT_ONLY",
+    "RECORDED_L2_UNVERIFIED_OR_MISSING",
+    "SYNTHETIC_TIMES_NOT_EXCHANGE_VERIFIED",
+]
+
 
 def _fingerprint(value) -> str:
     # Reuse the established Phase 10/14/15 SHA-256 canonicalization rules.
@@ -32,11 +38,7 @@ class HistoricalDatasetProvenance(Evidence):
     licensing_independently_verified: Literal[False] = False
     read_only: Literal[True] = True
     authority: Literal["NONE"] = "NONE"
-    source_event_time_policy: Literal[
-        "RECORDED_L2_VERIFIED_CONTEXT_RECEIPT_ONLY",
-        "RECORDED_L2_UNVERIFIED_OR_MISSING",
-        "SYNTHETIC_TIMES_NOT_EXCHANGE_VERIFIED",
-    ]
+    source_event_time_policy: SourceEventTimePolicy
     observation_count: StrictInt = Field(ge=2, le=5000)
     l2_count: StrictInt = Field(ge=0, le=5000)
     verified_l2_event_time_count: StrictInt = Field(ge=0, le=5000)

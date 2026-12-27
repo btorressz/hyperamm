@@ -70,6 +70,8 @@ Source timestamps and local receipt timestamps have different meanings. Public m
 
 [Phase 19.1](docs/PHASE19_1_ACCEPTANCE.md) owns accepted research receipts and the historical readback routes. [Phase 19.2](docs/PHASE19_2_ACCEPTANCE.md) adds an independent owner-only SQLite intent journal, unsigned account inventory fixtures and passive diagnostics in `GET /api/v1/risk`. Restored venue identities stay quarantined. Signing and qualified account accounting remain separate gates.
 
+Phase 19.3 keeps the historical vault under `HISTORICAL_REPLAY_ROOT`. `research_replay/storage.py` owns admission, locked readback and optional legacy upgrades. `research_replay/integrity.py` defines the manifest and catalog diagnostics. Historical Replay uses the original validated dataset, and restored research receipts use their own journal. [Phase 19.3 acceptance](docs/PHASE19_3_ACCEPTANCE.md)
+
 ### Phase 19.0 recovery design at merge
 
 [Phase 19.0 / PR #110](https://github.com/btorressz/hyperamm/pull/110) merged December 21, 2026, **architecture-only**. Do not mistake the following interfaces for installed recovery services.

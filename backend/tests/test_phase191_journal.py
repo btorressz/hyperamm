@@ -138,7 +138,9 @@ def test_actual_process_replacement(root, tmp_path):
     vault = tmp_path / "vault"
     vault.mkdir(mode=0o700)
     old, results = child(root, "complete", vault)
-    new, report, restored = child(root, "restore")
+    source = next(vault.glob("*.json"))
+    source.rename(tmp_path / "retained-offline.json")
+    new, report, restored = child(root, "restore", vault)
     assert old[0] != new[0] and old[1] != new[1]
     assert len(results) == 5 and results == restored
     for row in report["jobs"]:

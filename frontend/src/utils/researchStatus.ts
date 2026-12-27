@@ -12,6 +12,16 @@ export function diagnoseResearchError(error: unknown): ResearchDiagnosis {
   // Use bounded generic guidance; never render untrusted server error bodies or
   // provider diagnostic strings as trusted operational instructions.
   const message = raw.slice(0, 350).toLowerCase();
+  const integrityTitle = new Map([
+    ['historical dataset is missing from the local vault.', 'Historical dataset is missing'],
+    ['required historical integrity manifest is missing.', 'Required integrity manifest is missing'],
+    ['historical integrity manifest version is unsupported.', 'Integrity manifest version is unsupported'],
+    ['historical vault evidence failed local integrity checks.', 'Historical vault evidence failed integrity checks'],
+  ]).get(message);
+  if (integrityTitle) return {
+    kind:'storage', title:integrityTitle,
+    action:'Check the private vault evidence on the backend and refresh the dataset catalog.',
+  };
   if (/429|busy|capacity/.test(message)) return {
     kind:'busy', title:'Shared research worker is busy',
     action:'Wait until the existing research computation completes, then submit once. A closed browser request does not free the backend worker.',

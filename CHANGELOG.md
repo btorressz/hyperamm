@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 19.2 review candidate
+## Unreleased · Phase 19.3 draft review
+
+- Added versioned local integrity manifests, explicit legacy validation and an idempotent local metadata upgrade for immutable historical datasets.
+- Added bounded, read-only integrity diagnostics to the Replay catalog and provenance. Existing dataset and completed Replay result fingerprints are preserved. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)
+
+## Phase 19.2 · merged PR #112
 
 - Added optional local venue-intent storage, durable send and cancel fences, and restart quarantine verified with unsigned fixtures.
 - Added redacted journal and unresolved-exposure diagnostics to the local risk GET. Signed TESTNET remains blocked. [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
@@ -14,7 +19,7 @@
 
 All notable merged changes to **HyperAMM** are documented here in reverse chronological order. Entries describe the scope accepted at the time, **not** blanket production, live trading, exchange-data licensing, or cross-platform readiness.
 
-**Latest verified merged milestone:** [PR #111](https://github.com/btorressz/hyperamm/pull/111) — Phase 19.1 durable research receipts and historical restore. [Acceptance](docs/PHASE19_1_ACCEPTANCE.md)
+**Latest verified merged milestone** — Phase 19.2 durable unsigned venue-intent evidence and restart quarantine. [PR #112](https://github.com/btorressz/hyperamm/pull/112) · [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
 
 Dates below use **GitHub merge dates (UTC)**, which can differ from U.S. Pacific local dates. Test numbers refer to the linked PR's reported execution, not to checks rerun by this changelog update. Older headings historically used “Unreleased” despite merged PRs; dates and links are now supplied where the corresponding merged PR could be verified. Retained historical snapshots and their then-current rollout claims may be superseded by later entries.
 

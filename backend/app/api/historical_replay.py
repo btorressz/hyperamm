@@ -5,8 +5,8 @@ from app.dependencies import runtime
 from app.infrastructure.research import ResearchUnavailableError
 from app.research_replay.contracts import HistoricalReplayRequest, HistoricalReplayResult, ReplayRejected, ReplayStorageUnavailable
 from app.research_replay.models import Identifier
-from app.research_replay.provenance import HistoricalDatasetProvenance
-from app.research_replay.summary import HistoricalDatasetSummary
+from app.research_replay.integrity import HistoricalVaultProvenance, StorageCorruptionError
+from app.research_replay.summary import HistoricalVaultSummary
 from app.simulation.executor import ResearchBusyError
 
 router = APIRouter(prefix="/historical-replay", tags=["historical-replay"])
@@ -31,6 +31,8 @@ async def execute(http_request, operation, **inputs):
         raise HTTPException(503, "Research admission unavailable", headers=NO_STORE) from None
     except ReplayStorageUnavailable:
         raise HTTPException(503, "Historical replay storage unavailable", headers=NO_STORE) from None
+    except StorageCorruptionError as exc:
+        raise HTTPException(422, {"integrity_status": exc.integrity_status}, headers=NO_STORE) from None
     except ValueError:
         # Never return private filesystem paths, provider wire data or secrets.
         raise HTTPException(422, "Historical evidence or research configuration unavailable", headers=NO_STORE) from None
@@ -44,13 +46,13 @@ async def datasets(request: Request, response: Response):
     return await execute(request, "historical_catalog")
 
 
-@router.get("/dataset-summaries", response_model=tuple[HistoricalDatasetSummary, ...])
+@router.get("/dataset-summaries", response_model=tuple[HistoricalVaultSummary, ...])
 async def dataset_summaries(request: Request, response: Response):
     response.headers.update(NO_STORE)
     return await execute(request, "historical_summaries")
 
 
-@router.get("/provenance", response_model=HistoricalDatasetProvenance)
+@router.get("/provenance", response_model=HistoricalVaultProvenance)
 async def provenance(request: Request, response: Response, dataset_id: Identifier = Query()):
     response.headers.update(NO_STORE)
     return await execute(request, "historical_provenance", dataset_id=dataset_id)

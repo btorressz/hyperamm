@@ -1,6 +1,8 @@
 # HyperAMM — Project Summary
 
-> **Phase 19.2 review candidate.** A separate local venue journal preserves order and cancellation uncertainty across restart. Unsigned account inventory checks quarantine unrecognized orders. The local risk API exposes recovery status. Signed TESTNET remains blocked. [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
+> **Phase 19.3 draft review.** Replay can show whether a local historical dataset has a verified manifest or passed legacy validation. The optional manifest upgrade preserves original bodies and source fingerprints. Restored research results keep their own verified receipts. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)
+
+> **Phase 19.2 · merged in PR #112.** A separate local venue journal preserves order and cancellation uncertainty across restart. Unsigned account inventory checks quarantine unrecognized orders. The local risk API exposes recovery status. Signed TESTNET remains blocked. [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
 
 > **Phase 19.1 · merged in PR #111.** Local PAPER, comparisons, Replay and native portfolio results can survive a backend restart when the operator configures private Linux storage. Open **Restore previous research** in Simulation or Portfolio to inspect verified evidence. Historical results grant no permissions. [Configuration, tests and limits](docs/PHASE19_1_ACCEPTANCE.md)
   
