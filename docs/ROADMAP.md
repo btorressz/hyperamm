@@ -46,7 +46,7 @@
 | 19.1 | MERGED PR #111 · SIGNED TESTNET BLOCKED | Optional Linux SQLite WAL research journal, accepted-result verification after restart and explicit historical restore. [Acceptance](PHASE19_1_ACCEPTANCE.md) |
 | 19.2 | MERGED PR #112 · UNSIGNED FIXTURES | Separate venue-intent journal, write-ahead fences, account inventory quarantine and redacted risk API. [Acceptance](PHASE19_2_ACCEPTANCE.md) |
 | 19.3 | DRAFT REVIEW · LOCAL VAULT | Versioned integrity manifests, explicit legacy validation and upgrade, bounded append-only retention, reproducibility and restart checks. [Acceptance](PHASE19_3_ACCEPTANCE.md) |
-| 19.4 | OPEN | Consistent backups and restore, deployment upgrades and rollbacks, and operator recovery presentation. |
+| 19.4 | DRAFT REVIEW | Coordinated offline backup, strict readback, staged restore, read-only recovery mode, and same-schema upgrade and rollback review. Promotion remains manual offline review. [Runbook](PHASE19_RECOVERY_RUNBOOK.md) · [Acceptance](PHASE19_4_ACCEPTANCE.md) |
 | 19.5 | OPEN | Independent system-wide fault injection and recovery acceptance. |
 
 ## Phase 6 extension points

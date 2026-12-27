@@ -8,6 +8,7 @@ import {
 import { useTerminalStore } from "../stores/terminal";
 import { SystemHealth } from "../components/SystemHealth";
 import { ProviderHealthSummary } from "../components/settings/ProviderHealthSummary";
+import { RecoveryStatus } from "../components/settings/RecoveryStatus";
 import { Badge } from "../components/Badge";
 import {
   Panel,
@@ -78,6 +79,7 @@ export function Settings({
           remain editable.
         </StatusBanner>
       )}
+      <RecoveryStatus />
       <Panel title="Display preferences" meta="Browser-only · editable here">
         <p className="muted">
           Preferences save locally in this browser. They do not change backend

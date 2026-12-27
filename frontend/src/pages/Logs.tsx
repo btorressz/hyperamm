@@ -1,3 +1,4 @@
+import { pageHref } from "../utils/navigation";
 import { useState } from "react";
 import type { EventCategory, TerminalState } from "../types";
 import {
@@ -100,6 +101,7 @@ export function Logs({
           or current trading authority. Current-session polling is paused.
         </StatusBanner>
       )}
+      <p><a href={pageHref("Settings")}>Recovery and storage in Settings</a></p>
       <Panel
         title="Event evidence summary"
         meta="In-memory retention · maximum 500"

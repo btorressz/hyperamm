@@ -43,6 +43,10 @@ class VenueJournalError(RuntimeError):
     """Fixed, public-safe storage or ownership failure."""
 
 
+class VenueSchemaError(VenueJournalError, files.IncompatibleSchema):
+    pass
+
+
 def check(condition):
     if not condition:
         raise VenueJournalError("venue journal facts are inconsistent")
@@ -97,6 +101,7 @@ class VenueIntentJournal:
         self.lock = RLock()
         self.resources = ExitStack()
         self.ready = False
+        self.read_only = False
         self._opened = False
         self._intents = {}
         self._by_client = {}
@@ -122,7 +127,8 @@ class VenueIntentJournal:
                 self.resources.close()
                 if not isinstance(exc, Exception):
                     raise
-                raise VenueJournalError("venue journal unavailable") from None
+                error = VenueSchemaError if isinstance(exc, files.IncompatibleSchema) else VenueJournalError
+                raise error("venue journal unavailable") from None
             self.ready = True
             return self
 
@@ -156,16 +162,44 @@ class VenueIntentJournal:
         db.execute("PRAGMA wal_autocheckpoint=0")
         if fresh:
             self._initialize()
-        check(db.execute("PRAGMA application_id").fetchone() == (APP_ID,))
-        check(db.execute("PRAGMA user_version").fetchone() == (VERSION,))
         check(db.execute("PRAGMA journal_mode").fetchone() == ("wal",))
         check(db.execute("PRAGMA synchronous").fetchone() == (2,))
+        check(db.execute("PRAGMA max_page_count=8192").fetchone() == (8192,))
+        self._load()
+        self._checkpoint()
+
+    def open_snapshot(self, fd, *, check_time=None):
+        """Rebuild the unsigned projection without a SQLite writer or repair."""
+        check(not self._opened)
+        self._opened = self.read_only = True
+        try:
+            self.pid = os.getpid()
+            self.fd = os.dup(fd)
+            self.resources.callback(os.close, self.fd)
+            entries = {}
+            with os.scandir(self.fd) as scan:
+                for entry in scan:
+                    check(entry.name in {DB, WAL, SHM, "head"})
+                    entries[entry.name] = files.checked(entry.stat(follow_symlinks=False))
+            self.inode = files.inspect(self.fd, DB)
+            self.db = files.checkpointed_connection(self.fd, entries, DB)
+            self.resources.callback(self.db.close)
+            self.db.execute("PRAGMA trusted_schema=OFF")
+            self._load(check_time=check_time)
+            self.ready = True
+            return self
+        except BaseException:
+            self.resources.close()
+            raise
+
+    def _load(self, *, check_time=None):
+        db = self.db
+        files.schema_version(db, APP_ID, VERSION)
         check(db.execute("SELECT name,tbl_name,type,sql FROM sqlite_schema ORDER BY name").fetchall()
               == sorted([(name, name, "table", sql) for name, sql in SCHEMA.items()]
                         + [("sqlite_autoindex_latest_1", "latest", "index", None)]))
         check(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
         check(db.execute("PRAGMA foreign_key_check").fetchone() is None)
-        check(db.execute("PRAGMA max_page_count=8192").fetchone() == (8192,))
         self.data_version = db.execute("PRAGMA data_version").fetchone()
         ((manifest,),) = db.execute("SELECT fact FROM manifest WHERE id=1").fetchall()
         self.manifest = JournalManifest.model_validate_json(manifest)
@@ -176,6 +210,8 @@ class VenueIntentJournal:
         TypeAdapter(Token).validate_python(self.manifest.journal_id)
         self._recorded_at = self.manifest.created_at
         for seq, raw, digest in db.execute("SELECT seq,fact,digest FROM events ORDER BY seq LIMIT ?", (MAX_EVENTS + 1,)):
+            if check_time is not None:
+                check_time()
             check(len(raw) <= MAX_RECORD and sha256(raw.encode()).hexdigest() == digest)
             record = VenueRecord.model_validate_json(raw)
             check(record.model_dump_json() == raw and record.sequence == seq)
@@ -184,7 +220,6 @@ class VenueIntentJournal:
         check(db.execute("SELECT intent,seq FROM latest ORDER BY intent LIMIT ?", (MAX_INTENTS + 1,)).fetchall()
               == sorted((key, row.transition.journal_sequence) for key, row in self._intents.items()))
         self._check_storage()
-        self._checkpoint()
 
     def _initialize(self):
         self.manifest = JournalManifest(journal_id=self.expected_id or uuid4().hex, account_fingerprint=self.account,
@@ -210,8 +245,9 @@ class VenueIntentJournal:
         check(self.pid == os.getpid() and self.db.execute("PRAGMA data_version").fetchone() == self.data_version)
         files.check_root(self.fd, self.path)
         check(os.path.samestat(self.inode, files.inspect(self.fd, DB)))
-        files.inspect(self.fd, WAL)
-        files.inspect(self.fd, SHM)
+        if not self.read_only:
+            files.inspect(self.fd, WAL)
+            files.inspect(self.fd, SHM)
         check(files.read(self.fd, "head", 1024) == self._witness())
 
     def _checkpoint(self):
@@ -222,7 +258,8 @@ class VenueIntentJournal:
             try:
                 if self.ready:
                     self._check_storage()
-                    self._checkpoint()
+                    if not self.read_only:
+                        self._checkpoint()
             finally:
                 self.ready = False
                 self.resources.close()
@@ -332,6 +369,7 @@ class VenueIntentJournal:
                                 (intent, seq))
 
     def _append(self, fact, recorded_at):
+        check(not self.read_only)
         check(self.ready)
         if self._sequence >= MAX_EVENTS:
             raise VenueJournalError("venue journal capacity exhausted")

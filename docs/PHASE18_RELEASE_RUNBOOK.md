@@ -1,5 +1,7 @@
 # Phase 18 release runbook
 
+> For Phase 19.4 storage maintenance, see the [local deployment and recovery runbook](PHASE19_RECOVERY_RUNBOOK.md). It covers coordinated drain, verified backups, staged restore, same-schema rehearsal and venue quarantine.
+
 Use this runbook for a single operator running DEMO market data and local PAPER research on loopback with one backend worker. Review the candidate's exact evidence and the rollout gates before adoption. [Final acceptance](PHASE18_7_FINAL_ACCEPTANCE.md)
 
 ## Install from a clean checkout

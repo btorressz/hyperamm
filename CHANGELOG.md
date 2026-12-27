@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 19.3 draft review
+## Unreleased · Phase 19.4 draft review
+
+- Added coordinated offline backups of the three existing storage domains, strict sealed-inventory verification, staged restore and same-schema upgrade rehearsal.
+- Added local read-only recovery diagnostics in Settings. Recovered mode preserves research evidence, historical dataset bytes and unresolved venue intent. Promotion remains a manual offline review. [Runbook](docs/PHASE19_RECOVERY_RUNBOOK.md) · [Acceptance](docs/PHASE19_4_ACCEPTANCE.md)
+
+## Phase 19.3 · merged PR #113
 
 - Added versioned local integrity manifests, explicit legacy validation and an idempotent local metadata upgrade for immutable historical datasets.
 - Added bounded, read-only integrity diagnostics to the Replay catalog and provenance. Existing dataset and completed Replay result fingerprints are preserved. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)
@@ -19,7 +24,7 @@
 
 All notable merged changes to **HyperAMM** are documented here in reverse chronological order. Entries describe the scope accepted at the time, **not** blanket production, live trading, exchange-data licensing, or cross-platform readiness.
 
-**Latest verified merged milestone** — Phase 19.2 durable unsigned venue-intent evidence and restart quarantine. [PR #112](https://github.com/btorressz/hyperamm/pull/112) · [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
+**Latest verified merged milestone** — Phase 19.3 Historical Replay vault integrity. [PR #113](https://github.com/btorressz/hyperamm/pull/113) · [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)
 
 Dates below use **GitHub merge dates (UTC)**, which can differ from U.S. Pacific local dates. Test numbers refer to the linked PR's reported execution, not to checks rerun by this changelog update. Older headings historically used “Unreleased” despite merged PRs; dates and links are now supplied where the corresponding merged PR could be verified. Retained historical snapshots and their then-current rollout claims may be superseded by later entries.
 

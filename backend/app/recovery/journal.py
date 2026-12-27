@@ -38,6 +38,7 @@ class ResearchJournal:
         self.chain = ["0" * 64]
         self.orphans = 0
         self.ready = False
+        self.read_only = False
 
     def __enter__(self):
         return self.open()
@@ -71,17 +72,15 @@ class ResearchJournal:
                     db.execute(f"PRAGMA user_version={VERSION}")
                     db.execute(SCHEMA)
                 files.publish(self.fd, "head", self.chain[0].encode())
-            require(db.execute("PRAGMA application_id").fetchone() == (APP_ID,))
-            require(db.execute("PRAGMA user_version").fetchone() == (VERSION,))
+            files.schema_version(db, APP_ID, VERSION)
             require(db.execute("PRAGMA journal_mode").fetchone() == ("wal",))
             require(db.execute("PRAGMA synchronous").fetchone() == (2,))
-            require(db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL").fetchall() == [(SCHEMA,)])
-            require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+            self._validate_schema()
             db.execute("PRAGMA wal_autocheckpoint=0")
             db.execute("PRAGMA max_page_count=4096")
             self.version = db.execute("PRAGMA data_version").fetchone()
             self._load()
-            require(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0)
+            self._checkpoint()
             if hasattr(sqlite3, "SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE"):
                 db.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, False)
             self._recover(entries)
@@ -91,15 +90,71 @@ class ResearchJournal:
             self.resources.close()
             raise
 
+    def open_snapshot(self, fd, *, check_time=None):
+        """Verify a checkpointed copy under the caller's directory lease."""
+        self.read_only = True
+        try:
+            self.pid = os.getpid()
+            self.fd = os.dup(fd)
+            self.resources.callback(os.close, self.fd)
+            entries, _ = files.inventory(self.fd)
+            self.inode = files.inspect(self.fd, DB)
+            self.db = files.checkpointed_connection(self.fd, entries, DB)
+            self.resources.callback(self.db.close)
+            self.db.execute("PRAGMA trusted_schema=OFF")
+            files.schema_version(self.db, APP_ID, VERSION)
+            self._validate_schema()
+            self.version = self.db.execute("PRAGMA data_version").fetchone()
+            self._load(check_time=check_time)
+            indexed = set()
+            for history in self.jobs.values():
+                for event in history:
+                    if event.receipt:
+                        if check_time is not None:
+                            check_time()
+                        self._read_receipt(event)
+                        indexed.add(event.receipt.canonical_body_sha256 + ".json")
+            # Only indexed, domain-verified bodies may enter a backup.
+            require(entries.keys() - files.SYSTEM == indexed)
+            self.ready = True
+            return self
+        except BaseException:
+            self.resources.close()
+            raise
+
+    def _validate_schema(self):
+        require(self.db.execute("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL").fetchall() == [(SCHEMA,)])
+        require(self.db.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+
+    def _checkpoint(self):
+        require(self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() == (0, 0, 0))
+
+    def recovery_counts(self):
+        with self.lock:
+            require(self.ready)
+            self._check()
+            states = []
+            for history in self.jobs.values():
+                event = history[-1]
+                states.append(event.state)
+                if event.receipt:
+                    self._read_receipt(event, summary=True)
+            return dict(jobs=len(states), pending=states.count("PREPARED") + states.count("RUNNING"),
+                        interrupted=states.count("INTERRUPTED") + states.count("REPLAYABLE"),
+                        unverifiable=states.count("UNVERIFIABLE"), unindexed=self.orphans)
+
     def __exit__(self, *exc):
         self.close()
 
     def close(self):
         with self.lock:
-            self.ready = False
             try:
-                self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                if self.ready:
+                    self._check()
+                    if not self.read_only:
+                        self._checkpoint()
             finally:
+                self.ready = False
                 self.resources.close()
 
     def _check(self):
@@ -108,14 +163,17 @@ class ResearchJournal:
         require(os.path.samestat(self.inode, files.inspect(self.fd, DB)))
         if self.ready:
             require(files.read(self.fd, "head", 64) == self.chain[-1].encode())
-        for name in (DB + "-wal", DB + "-shm", "head"):
-            files.inspect(self.fd, name)
+        if not self.read_only:
+            for name in (DB + "-wal", DB + "-shm"):
+                files.inspect(self.fd, name)
 
-    def _load(self):
+    def _load(self, *, check_time=None):
         self._check()
         rows = self.db.execute("SELECT seq,job,revision,fact,digest FROM events ORDER BY seq LIMIT ?",
                                (MAX_JOBS * 5 + 1,))
         for seq, job, revision, fact, digest in rows:
+            if check_time is not None:
+                check_time()
             require(seq == len(self.chain) and chained(self.chain[-1], fact) == digest)
             event = ResearchJobTransition.model_validate_json(fact)
             require(ID.fullmatch(job) and (event.job_id, event.revision) == (job, revision)
@@ -129,7 +187,8 @@ class ResearchJournal:
         # A kill can leave the synced witness one commit behind. Never accept
         # rollback past a witnessed commit, even if SQLite discarded a lost WAL.
         head = files.read(self.fd, "head", 64).decode()
-        require(len(self.jobs) <= MAX_JOBS and head in self.chain[-2:])
+        candidates = self.chain[-1:] if self.read_only else self.chain[-2:]
+        require(len(self.jobs) <= MAX_JOBS and head in candidates)
         if head != self.chain[-1]:
             files.publish(self.fd, "head", self.chain[-1].encode())
 
@@ -196,6 +255,8 @@ class ResearchJournal:
         try:
             return event, self._read_receipt(event, summary=summary)
         except (ValueError, TypeError, KeyError, ArithmeticError, AttributeError, FileNotFoundError, RecursionError):
+            if self.read_only:
+                raise
             return self._transition(event, "UNVERIFIABLE"), None
 
     def lookup(self, job_id, *, summary=False):
@@ -234,7 +295,7 @@ class ResearchJournal:
         data = receipts.capture(operation, inputs)
         try:
             with self.lock:
-                require(self.ready and len(self.jobs) < MAX_JOBS)
+                require(self.ready and not self.read_only and len(self.jobs) < MAX_JOBS)
                 prepared = self._append(ResearchJobTransition(
                     job_id=job_id, operation=operation, revision=1, state="PREPARED",
                     request_fingerprint=receipts.request_digest(operation, data), recorded_at=now()))

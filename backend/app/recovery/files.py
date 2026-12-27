@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sqlite3
 from uuid import uuid4
 
 from app.local_directory import pinned_directory
@@ -32,7 +33,7 @@ def _local_mount(fd):
     require(line.split(" - ")[1].split()[0] in {"ext4", "xfs", "btrfs", "overlay"})
 
 
-def acquire(root):
+def acquire(root, *, exclusive=True):
     path = Path(root)
     require(path.is_absolute() and ".." not in path.parts and path != Path("/"))
     with pinned_directory(path) as fd:
@@ -44,7 +45,7 @@ def acquire(root):
         require(not any(part.lower().startswith(("dropbox", "onedrive", "google drive", "icloud drive"))
                         for part in path.parts))
         _local_mount(fd)
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         check_root(fd, path)
         return os.dup(fd)
 
@@ -134,3 +135,28 @@ def check_database(fd, entries, *, database=DB):
         require(len(raw) >= 32 and (len(raw) - 32) % (page + 24) == 0
                 and int.from_bytes(raw[:4]) in (0x377F0682, 0x377F0683)
                 and int.from_bytes(raw[4:8]) == 3007000 and int.from_bytes(raw[8:12]) == page)
+
+
+class IncompatibleSchema(ValueError):
+    pass
+
+
+class CheckpointRequired(ValueError):
+    pass
+
+
+def schema_version(db, app_id, version):
+    if (db.execute("PRAGMA application_id").fetchone() != (app_id,)
+            or db.execute("PRAGMA user_version").fetchone() != (version,)):
+        raise IncompatibleSchema("unsupported SQLite application ID or revision")
+
+
+def checkpointed_connection(fd, entries, database):
+    # An immutable SQLite reader never reads WAL. Prove the WAL is empty or
+    # absent first, and independently require the exact head in each owner.
+    check_database(fd, entries, database=database)
+    wal = entries.get(database + "-wal")
+    if wal is not None and wal.st_size:
+        raise CheckpointRequired("owner must verify and checkpoint the WAL offline")
+    return sqlite3.connect(f"file:/proc/self/fd/{fd}/{database}?mode=ro&immutable=1",
+                           uri=True, timeout=0.25, check_same_thread=False)

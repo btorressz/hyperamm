@@ -828,6 +828,8 @@ class HyperAmmRuntime:
                             log.exception("quote cancellation failed; execution halted")
 
     async def start_strategy(self):
+        if self.settings.recovery_restore_root is not None:
+            raise PermissionError("Restored evidence requires offline review")
         async with self.execution_lock:
             self._require_lifecycle()
             if self.risk.kill_switch_active:
@@ -874,6 +876,8 @@ class HyperAmmRuntime:
         return self.risk
 
     async def resume(self):
+        if self.settings.recovery_restore_root is not None:
+            raise PermissionError("Restored evidence requires offline review")
         async with self.execution_lock:
             self._require_operational_execution()
             await self.execution.cancel_all()
@@ -888,6 +892,8 @@ class HyperAmmRuntime:
         return self.risk
 
     async def update_config(self, new_config: StrategyConfig):
+        if self.settings.recovery_restore_root is not None:
+            raise PermissionError("Restored evidence requires offline review")
         async with self.lifecycle_lock:
             # A failed stop may leave a transport alive. Restart is required;
             # never create another graph on top of uncertain transport ownership.
