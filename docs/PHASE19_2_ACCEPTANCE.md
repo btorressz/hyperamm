@@ -64,9 +64,9 @@ API diagnostics disclose no account digest, address, CLOID, order ID, local path
 
 ## Crash and storage acceptance
 
-The fixture runs in disposable interpreters with private SDK, wallet, signing and exchange constructor sentinels. Every kill case asserts actual SIGKILL, opens the same root from a separate process and verifies retention or a fixed unavailable disposition. A normal reopen must release the lease for the next process.
+The fixture runs in disposable interpreters with private SDK, wallet, signing and exchange constructor sentinels. Every kill case asserts actual SIGKILL, opens the same root from a separate process and verifies retention or a fixed unavailable disposition. A normal reopen released the lease for the next process. Observed dispositions matched the fixture assertions below.
 
-| Fault boundary | Expected disposition and evidence checked |
+| Fault boundary | Observed disposition |
 | --- | --- |
 | After durable PREPARED, before send fence | Retain PREPARED through restart, no effect and no replay. |
 | After SQLite fence commit, before witness | Store unavailable, no simulated transport. |
@@ -86,7 +86,7 @@ The fixture runs in disposable interpreters with private SDK, wallet, signing an
 
 ## Regression and financial evidence
 
-Verification used Debian 13 x86-64 on the local Cloud workspace, Python 3.12.14, SQLite 3.53.1, pytest 9.1.1, pytest-asyncio 1.5.0, FastAPI 0.168.5, Starlette 1.11.2, Pydantic 2.14.4 and AnyIO 4.16.0, with the repository's test, Redis, ML and Yahoo extras. The initial network-isolated runs stalled in Starlette TestClient's local event-loop wakeup. The completed runs used the environment's working local sockets. Starlette emitted its TestClient/httpx deprecation warning on frozen main and the candidate.
+Verification used Debian 13 x86-64 on the local Cloud workspace, Python 3.12.14, SQLite 3.53.1, pytest 9.1.1, pytest-asyncio 1.5.0, FastAPI 0.168.5, Starlette 1.11.2, Pydantic 2.14.4 and AnyIO 4.16.0, with the repository's test, Redis, ML and Yahoo extras. The initial network-isolated runs stalled in Starlette TestClient's local event-loop wakeup. The completed runs used the environment's working local sockets. Starlette emitted its TestClient/httpx deprecation warning on frozen main and the candidate. A development run started before the terminal-accounting assertion was updated reported one failure for the now-pinned zero-fill cancellation. The completed 220-case run below used the corrected assertion and the journal ID pin.
 
 From `backend/`, with the project environment active:
 
@@ -100,7 +100,10 @@ PYTHONPATH=.:tests python tests/phase187_paper_compatibility.py asset
 | Regression | Result |
 | --- | --- |
 | Frozen Phase 19.0, Phase 19.1 and H-B | 156 passed, 1 warning, zero failures and skips |
-<!-- Finalized focused and full totals follow. -->
+| Candidate Phase 19.0, Phase 19.1, H-B and Phase 19.2 | 220 passed, including 64 new cases, 1 warning, zero failures and skips |
+| Full candidate backend | 4,285 passed in 29m 15.92s, 6 warnings, zero failures and skips |
+
+The full run included H-A through H-D, execution and risk authority, SDK lifecycle and Kill, both PAPER AMMs, accounting, Replay, portfolio, and research persistence suites. Its six warnings were one Starlette TestClient/httpx deprecation, one scikit-learn logistic regression `C` deprecation, one Pydantic serialization warning in a tampered selection fixture, and three Pydantic instance `model_fields` deprecations in the Phase 18 advisory contract tests. Python compilation and `git diff --check` also passed.
 
 The local API test exercises the passive diagnostic, emergency Kill and research receipt retrieval across lifespans. The frontend, terminal presentation and browser readiness rules have no changes. Frontend install, typecheck, unit/build and Chromium viewport, zoom, keyboard and accessibility runs were outside this API-only change. The original Phase 19.1 test totals are historical.
 
