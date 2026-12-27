@@ -69,8 +69,11 @@ async def lifespan(app: FastAPI):
     try:
         if settings.venue_intent_store_root is not None:
             try:
+                if settings.venue_intent_journal_id is None:
+                    raise ValueError("expected venue journal ID is required")
                 candidate = VenueIntentJournal(settings.venue_intent_store_root,
-                                               settings.venue_intent_account_fingerprint)
+                                               settings.venue_intent_account_fingerprint,
+                                               journal_id=settings.venue_intent_journal_id)
                 opening = asyncio.create_task(asyncio.to_thread(candidate.open))
                 try:
                     venue_journal = await asyncio.shield(opening)

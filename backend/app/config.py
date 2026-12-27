@@ -19,6 +19,7 @@ def operational_testnet_rejection(mode: str) -> str:
 
 class Settings(BaseSettings):
     venue_intent_store_root: str | None = Field(default=None, repr=False, exclude=True)
+    venue_intent_journal_id: str | None = Field(default=None, repr=False, exclude=True)
     venue_intent_account_fingerprint: str | None = Field(default=None, repr=False, exclude=True)
     research_store_root: str | None = Field(default=None, repr=False, exclude=True)
     historical_replay_root: str | None = Field(default=None, repr=False, exclude=True)

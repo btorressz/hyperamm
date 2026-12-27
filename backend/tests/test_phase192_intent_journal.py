@@ -421,7 +421,7 @@ def test_application_risk_diagnostics_are_passive(root, monkeypatch):
     research = root.parent / "research"
     research.mkdir(mode=0o700)
     settings = Settings(_env_file=None, venue_intent_store_root=str(root), venue_intent_account_fingerprint=ACCOUNT,
-                        research_store_root=str(research))
+                        venue_intent_journal_id=journal.manifest.journal_id, research_store_root=str(research))
     monkeypatch.setattr(main, "settings", settings)
     with TestClient(main.app) as client:
         diagnostics = client.get("/api/v1/risk").json()["venue_intent_journal"]
@@ -432,6 +432,12 @@ def test_application_risk_diagnostics_are_passive(root, monkeypatch):
         result = client.post("/api/v1/simulation/run", json={"frames": 4})
         assert result.status_code == 200
         job = result.headers["X-Research-Job-Id"]
+    foreign = root.parent / "foreign"
+    foreign.mkdir(mode=0o700)
+    VenueIntentJournal(foreign, ACCOUNT).open(initialize=True).close()
+    monkeypatch.setattr(main, "settings", settings.model_copy(update={"venue_intent_store_root": str(foreign)}))
+    with TestClient(main.app) as client:
+        assert client.get("/api/v1/risk").json()["venue_intent_journal"]["integrity"] == "UNAVAILABLE"
     monkeypatch.setattr(main, "settings", settings.model_copy(update={"venue_intent_store_root": str(research)}))
     with TestClient(main.app) as client:
         assert client.get("/api/v1/risk").json()["venue_intent_journal"]["integrity"] == "UNAVAILABLE"

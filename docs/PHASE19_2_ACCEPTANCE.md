@@ -16,7 +16,7 @@ Recovered facts stay out of the production adapter's `OrderHistory`, the strateg
 
 ## Local configuration and storage
 
-`VENUE_INTENT_STORE_ROOT` defaults to unset. Use a dedicated, pre-provisioned, absolute mode-0700 Linux directory on approved local storage. Use a sibling directory for `RESEARCH_STORE_ROOT`. `VENUE_INTENT_ACCOUNT_FINGERPRINT` is the expected lowercase SHA-256 digest of the canonical tuple `("HYPERLIQUID", "TESTNET", lowercased_address)`, calculated by `venue_facts.account_fingerprint`. Set it from trusted local configuration. A digest binds local evidence to its declared account. Account authentication remains a separate gate. The service opens an existing store for inspection. Explicit initialization of an empty directory is available to the trusted local writer used by the fixtures. A missing or uninitialized configured directory reports unavailable.
+`VENUE_INTENT_STORE_ROOT` defaults to unset. Use a dedicated, pre-provisioned, absolute mode-0700 Linux directory on approved local storage. Use a sibling directory for `RESEARCH_STORE_ROOT`. `VENUE_INTENT_ACCOUNT_FINGERPRINT` is the expected lowercase SHA-256 digest of the canonical tuple `("HYPERLIQUID", "TESTNET", lowercased_address)`, calculated by `venue_facts.account_fingerprint`. Set it from trusted local configuration. Pin the initialized manifest's 32-character lowercase hexadecimal journal ID in `VENUE_INTENT_JOURNAL_ID` to reject a different store even for the same account. A digest binds local evidence to its declared account. Account authentication remains a separate gate. The service opens an existing store for inspection. Explicit initialization of an empty directory is available to the trusted local writer used by the fixtures. A missing binding or uninitialized configured directory reports unavailable.
 
 The venue store uses `venue.sqlite`, application ID `0x48564A31`, schema revision 1, and an independent `JournalManifest`. The research DB, application ID, schema, 256-job quota, ten operations and immutable receipt formats are separate. Both stores reuse descriptor-based traversal, the OS-level writer lease on the directory inode, private-file format checks and fsynced witness publication. Existing research history stays readable across independent venue faults.
 
@@ -86,7 +86,23 @@ The fixture runs in disposable interpreters with private SDK, wallet, signing an
 
 ## Regression and financial evidence
 
-<!-- Test totals are recorded after the runs finish. -->
+Verification used Debian 13 x86-64 on the local Cloud workspace, Python 3.12.14, SQLite 3.53.1, pytest 9.1.1, pytest-asyncio 1.5.0, FastAPI 0.168.5, Starlette 1.11.2, Pydantic 2.14.4 and AnyIO 4.16.0, with the repository's test, Redis, ML and Yahoo extras. The initial network-isolated runs stalled in Starlette TestClient's local event-loop wakeup. The completed runs used the environment's working local sockets. Starlette emitted its TestClient/httpx deprecation warning on frozen main and the candidate.
+
+From `backend/`, with the project environment active:
+
+```sh
+python -m pytest -q -rs --tb=short tests/test_phase190_contracts.py tests/test_phase191_journal.py tests/test_audit4_hb.py tests/test_phase192_intent_journal.py
+python -m pytest -q -rs --tb=short
+PYTHONPATH=.:tests python tests/phase187_paper_compatibility.py standard
+PYTHONPATH=.:tests python tests/phase187_paper_compatibility.py asset
+```
+
+| Regression | Result |
+| --- | --- |
+| Frozen Phase 19.0, Phase 19.1 and H-B | 156 passed, 1 warning, zero failures and skips |
+<!-- Finalized focused and full totals follow. -->
+
+The local API test exercises the passive diagnostic, emergency Kill and research receipt retrieval across lifespans. The frontend, terminal presentation and browser readiness rules have no changes. Frontend install, typecheck, unit/build and Chromium viewport, zoom, keyboard and accessibility runs were outside this API-only change. The original Phase 19.1 test totals are historical.
 
 The controlled PAPER comparator and published native probe ran against both the frozen main worktree and candidate, using fixed inputs and clocks. The outputs matched byte for byte. No expected digest changed.
 
