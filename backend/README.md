@@ -1,6 +1,6 @@
 # HyperAMM Backend
 
-FastAPI backend for HyperAMM Phases 1–4. It separates normalized market data, AMM mathematics, quote compilation, risk, and execution. The default configuration is `DEMO` market data + `PAPER` execution so no wallet is required.
+The FastAPI backend separates normalized market data, AMM mathematics, quote compilation, risk, execution and local recovery. The default configuration uses `DEMO` market data and `PAPER` execution without wallet credentials.
 
 ```bash
 python3.12 -m venv .venv
@@ -10,7 +10,7 @@ pytest
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --no-proxy-headers --timeout-graceful-shutdown 30
 ```
 
-Public live Hyperliquid market data can be enabled with `MARKET_DATA_MODE=LIVE`. Signed testnet execution additionally requires `EXECUTION_MODE=TESTNET`, `ENABLE_HYPERLIQUID_TESTNET_ORDERS=true`, and a testnet signing key supplied through environment variables. Mainnet execution is intentionally absent.
+`MARKET_DATA_MODE=LIVE` enables public Hyperliquid market data for PAPER. Use `EXECUTION_MODE=PAPER` and leave the order-enable flag off. Signed TESTNET remains blocked. The separate venue journal retains uncertainty under unsigned fixtures. [Recovery setup](../docs/PHASE19_RECOVERY_RUNBOOK.md)
 
 ### Phase 16.6C.1 local research troubleshooting
 
@@ -40,8 +40,7 @@ justified while preserving the existing domain boundaries and public behavior.
 ### Audit 1.0: local deployment boundary (A1-009)
 
 HyperAMM currently supports **local, single-operator, research-only** use with
-one backend worker. PAPER is the default; TESTNET still requires explicit mode,
-order-enable flag and testnet credentials. No mainnet execution is supported.
+one backend worker and PAPER execution.
 Bind to loopback, keep the frontend local, and do not expose the backend through
 public/LAN interfaces, reverse proxies, tunnels or port forwarding. Remote/public
 deployment is unsupported. CORS is browser policy, **not authentication**.

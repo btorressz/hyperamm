@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "./api/client";
 import "./styles.css";
 import "./phase5.css";
@@ -43,13 +43,20 @@ import { Simulation } from "./pages/Simulation";
 import { PortfolioResearch } from "./pages/PortfolioResearch";
 import { Logs } from "./pages/Logs";
 import { Settings } from "./pages/Settings";
+import { ResearchHistory } from "./components/research/ResearchHistory";
+import { HistoricalReplayWorkspace } from "./components/replay/HistoricalReplayWorkspace";
 export default function App() {
   useTerminalSocket();
+  const processId = useTerminalStore((state) => state.terminal?.process_id);
   const health = useQuery({
-    queryKey: ["health"],
+    queryKey: ["health", processId],
     queryFn: api.health,
+    placeholderData: keepPreviousData,
+    retry: false,
     refetchInterval: 10000,
   });
+  const recovered = health.data?.recovery_read_only === true;
+  const checkingMode = !recovered && (health.isPending || health.isPlaceholderData);
   const [, setNowMs] = useState(Date.now());
   const nowMs = Date.now();
   useEffect(() => {
@@ -61,6 +68,7 @@ export default function App() {
     dense = useDisplayStore((d) => d.dense);
   const historical = !terminalObservationIsCurrent(t, s.wsState, nowMs);
   const { page, workspace } = usePageNavigation();
+  const waitingForMode = checkingMode && page !== "Settings" && page !== "Logs";
   const mode = useDisplayStore(d => d.experienceMode);
   const isSimulation = page === "Simulation & Optimization";
   const mobile = useMobileNavigation();
@@ -68,8 +76,8 @@ export default function App() {
     page === "Markets" || (mode === "Institutional" && page === "Portfolio Research");
   const [simulationVisited, setSimulationVisited] = useState(false);
   useEffect(() => {
-    if (isSimulation) setSimulationVisited(true);
-  }, [isSimulation]);
+    if (isSimulation && !checkingMode && !recovered) setSimulationVisited(true);
+  }, [isSimulation, checkingMode, recovered]);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const closeNavigation = useCallback(() => setNavigationOpen(false), []);
   const pageContent = useRef<HTMLDivElement>(null);
@@ -89,7 +97,21 @@ export default function App() {
     if (!mobile) closeNavigation();
   }, [mobile, closeNavigation]);
   let content: ReactNode;
-  if (workspace === "home")
+  if (waitingForMode) content = <StatusBanner>Checking backend mode…</StatusBanner>;
+  else if (recovered) {
+    if (page === "Settings") content = <Settings t={t} historical={historical} />;
+    else if (page === "Logs" && t) content = <Logs key={`${t.process_id}:${t.session_id}`} t={t} historical={historical} />;
+    else if (page === "Risk" && t) content = <Risk t={t} historical={historical} readOnly />;
+    else if (isSimulation || page === "Portfolio Research") content = (
+      <section className="stack">
+        <h1>{page === "Portfolio Research" ? page : "Recovery research review"}</h1>
+        <ResearchHistory key={processId} />
+        {workspace === "replay" ? <HistoricalReplayWorkspace key={processId} readOnly /> :
+          <a href={workspaceHref("replay")}>Inspect historical datasets</a>}
+      </section>
+    );
+    else content = <p><a href={pageHref("Settings")}>Review recovered storage in Settings</a></p>;
+  } else if (workspace === "home")
     content = <section className="experienceHome stack">
       <div className="experienceIntro">
         <div>
@@ -175,7 +197,8 @@ export default function App() {
         {s.connectionNotice && (
           <StatusBanner>{s.connectionNotice}</StatusBanner>
         )}
-        {t?.market.simulated && (
+        {recovered && <StatusBanner>Recovery review · Read-only</StatusBanner>}
+        {!recovered && t?.market.simulated && (
           <div className="truthBanner">
             OPERATIONAL TERMINAL · DEMO MARKET DATA · simulated evidence ·{" "}
             {t.strategy.config.execution_mode === "PAPER"
@@ -203,12 +226,12 @@ export default function App() {
             tabIndex={-1}
             aria-label={`${page} workspace`}
           >
-            {(simulationVisited || isSimulation) && (
-              <div hidden={!isSimulation}>
+            {!recovered && (simulationVisited || (isSimulation && !checkingMode)) && (
+              <div hidden={!isSimulation || checkingMode}>
                 <TerminalBoundary><Simulation active={isSimulation} workspace={isSimulation ? workspace : undefined} /></TerminalBoundary>
               </div>
             )}
-            {!isSimulation && <TerminalBoundary key={page}>{content}</TerminalBoundary>}
+            {(recovered || waitingForMode || !isSimulation) && <TerminalBoundary key={page}>{content}</TerminalBoundary>}
           </div>
         </div>
       </main>

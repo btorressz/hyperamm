@@ -1,0 +1,256 @@
+{
+  "application_version": "0.4.0",
+  "backend": {
+    "final_corrections": {
+      "elapsed_seconds": 130.5,
+      "passed": 17,
+      "warnings": 1
+    },
+    "final_negative_matrix": {
+      "elapsed_seconds": 17.67,
+      "passed": 24,
+      "warnings": 1
+    },
+    "final_recovery_and_authority": {
+      "elapsed_seconds": 522.66,
+      "failed": 0,
+      "passed": 469,
+      "skipped": 0,
+      "warnings": 1
+    },
+    "final_vault_crash_boundaries": {
+      "elapsed_seconds": 58.2,
+      "passed": 8,
+      "warnings": 1
+    },
+    "frozen_new_regressions": {
+      "elapsed_seconds": 14.78,
+      "failed": 3
+    },
+    "full_candidate": {
+      "elapsed_seconds": 1794.22,
+      "failed": 0,
+      "passed": 4435,
+      "skipped": 0,
+      "warnings": 6
+    },
+    "full_frozen": {
+      "elapsed_seconds": 2018.41,
+      "failed": 0,
+      "passed": 4408,
+      "skipped": 0,
+      "warnings": 6
+    },
+    "install_setup_collection": {
+      "cause": "Tests started before the clean dependency installation completed.",
+      "collection_errors": 47
+    },
+    "interim_expanded_crashes": {
+      "elapsed_seconds": 201.81,
+      "failed": 2,
+      "failure": "Two new vault reader tests treated the existing string root as a Path. The corrected tests completed in the final vault-boundaries run.",
+      "passed": 37,
+      "warnings": 1
+    },
+    "portfolio_loopback_reruns": {
+      "candidate_seconds": 14.57,
+      "frozen_seconds": 19.76,
+      "passed_each": 1,
+      "warnings_each": 1
+    },
+    "prior_candidate_19_0_to_19_5": {
+      "elapsed_seconds": 449.6,
+      "failed": 1,
+      "failure": "Existing research receipt became unavailable when the venue root aliased the research root. Corrected with a verified read-only research reader while writer admission stays blocked.",
+      "passed": 300,
+      "warnings": 1
+    },
+    "standalone_candidate_install": {
+      "application_version": "0.4.0",
+      "cli_preflight": "INSPECTED",
+      "pip_check": "PASS",
+      "service_smoke": {
+        "graceful_shutdown_seconds": 0.214,
+        "health": "PASS",
+        "installed_version": "0.4.0",
+        "mode": "DEMO/PAPER",
+        "recovery_status": "UNCONFIGURED",
+        "startup_seconds_to_verified_health_and_status": 1.871
+      },
+      "wheel_sha256": "195426a28214d75492cc3f28931b21d547ebdddaa574df24591e3052298b10aa"
+    }
+  },
+  "baseline_main": "3d23850f8964c1ffd44a98302d6f08231a9bb6df",
+  "browser": {
+    "audit4_ha": {
+      "mode_rollover_regression": "Final rerun preserved the accepted ordinary session result across mode revalidation.",
+      "pass_messages": 4,
+      "status": "PASS"
+    },
+    "audit4_hd": {
+      "axe": 2,
+      "page_errors": 0,
+      "status": "PASS",
+      "viewports": 5,
+      "workflows": 7
+    },
+    "phase1641": {
+      "pass_messages": 17,
+      "status": "PASS"
+    },
+    "phase182": {
+      "pass_messages": 36,
+      "status": "PASS"
+    },
+    "phase186": {
+      "axe": 14,
+      "page_errors": 0,
+      "status": "PASS",
+      "viewports": 35,
+      "workflows": 8
+    },
+    "phase187": {
+      "axe": 26,
+      "page_errors": 0,
+      "status": "PASS",
+      "viewports": 71,
+      "workflows": 14
+    },
+    "phase191_receipts": {
+      "pass_messages": 5,
+      "status": "PASS"
+    },
+    "recovery": {
+      "report": "recovery-browser.json",
+      "workflows": 10
+    }
+  },
+  "candidate_source": "fec9ef8c4c7e38a26348d2e5e98ea388d2796c2c",
+  "cli_arguments": {
+    "unsupported_exit_2": [
+      "promote",
+      "rollback",
+      "migrate",
+      "reconcile-live"
+    ]
+  },
+  "controlled_financial": {
+    "asset_aware_paper": {
+      "pairs": 18,
+      "sha256": "257c8d7ec9d510544b2d45302e3be10467f486eb4a1d53a4d63e9d06d8bf1ec9"
+    },
+    "byte_comparison": "All four complete serialized capture files matched the frozen main file.",
+    "native_portfolio": {
+      "comparison": "22eed4a5c0d67fa94b0e8780e9cbfd3af50276cab4e2b5e2a22e581b449a34ad",
+      "datasets": 39,
+      "markets": [
+        "BTC",
+        "ETH",
+        "SOL"
+      ]
+    },
+    "replay": {
+      "cases": 16,
+      "sha256": "0fac107b545a32b4c05bb32aeb13c29759f04e8d8d32c547e8cbed8b9a2a6e10"
+    },
+    "standard_paper": {
+      "pairs": 38,
+      "sha256": "83cfb57fec42efdc9f64114b7891881752da53a904300e7ad4439859445fcf55"
+    }
+  },
+  "environment": {
+    "axe_core": "4.11.1",
+    "chromium": "156.0.8078.79",
+    "filesystem": "overlayfs",
+    "frontend_lock_sha256": "551ec50311e4fcbf241bd0d691bf7777db939736da9b1dceb339bb771070f690",
+    "node": "24.22.3",
+    "npm": "11.19.1",
+    "platform": "Debian GNU/Linux 13, Linux 6.18.64, x86_64",
+    "playwright": "1.62.0",
+    "python": "3.12.14",
+    "python_inventory": "python-packages.json",
+    "sqlite": "3.53.1",
+    "vite": "7.3.8"
+  },
+  "frontend_unit": {
+    "build": "PASS",
+    "elapsed_build_seconds": 7.11,
+    "elapsed_test_seconds": 30.83120183,
+    "failed": 0,
+    "npm_ci": "PASS",
+    "passed": 969,
+    "skipped": 0,
+    "typecheck": "PASS"
+  },
+  "local_redis": {
+    "report": "redis.json",
+    "status": "PASS",
+    "version": "7.4.8"
+  },
+  "three_store_seeded_run": {
+    "files": {
+      "backup.json": "ccdc986644633c02e1eab581ee923e1c0256273f194680ea55927d6254f41ab7",
+      "historical/3b0a6625489407a4840042caefc20024acbda779b3e90eee8c22a6acaeece4ec.json": "f5b6a9c52deec6f45565b1d79628ec445670b449f2d5a2977d258728f42cae47",
+      "historical/3b0a6625489407a4840042caefc20024acbda779b3e90eee8c22a6acaeece4ec.manifest": "eeb645e65c60664901a63e743700b3dd21464eb906506d06d335041902b6f66d",
+      "historical/3b0a6625489407a4840042caefc20024acbda779b3e90eee8c22a6acaeece4ec.required": "eeb645e65c60664901a63e743700b3dd21464eb906506d06d335041902b6f66d",
+      "historical/858d9d8766b08315c370048b70237b457529f42fe069ca0cad6b334c30675b92.json": "f8581b8d879ab08f1e53759781c2432b3dab2128ebd3b8d446c4d010ace43e2c",
+      "historical/ba5a377b12fb5b1c16466a76d8ae39ce59da9e6fe86560f04690c892b4c798a8.json": "e0efa81331449927e75cde6b1be4f36cb4715bcac4e6d23175159258711b74ee",
+      "historical/ba5a377b12fb5b1c16466a76d8ae39ce59da9e6fe86560f04690c892b4c798a8.manifest": "582ddbafa0112cb3b73f421e48dbe259e0e040ecdeb22aae4924d978b995f4ec",
+      "historical/ba5a377b12fb5b1c16466a76d8ae39ce59da9e6fe86560f04690c892b4c798a8.required": "582ddbafa0112cb3b73f421e48dbe259e0e040ecdeb22aae4924d978b995f4ec",
+      "research/999b54b746d663405ca36cc1243a24c14605e775ea5c2b1f187bfcd4dd4006b9.json": "999b54b746d663405ca36cc1243a24c14605e775ea5c2b1f187bfcd4dd4006b9",
+      "research/9f9d63f67fea8c3487556a38183810666e813cdb25012d8596a346439c9a074b.json": "9f9d63f67fea8c3487556a38183810666e813cdb25012d8596a346439c9a074b",
+      "research/bb1019c5384112f36f2e637795da7a2abe2311b963ed16450a2a9636377463b1.json": "bb1019c5384112f36f2e637795da7a2abe2311b963ed16450a2a9636377463b1",
+      "research/e145bcf31cacf6533756d9602ed6b7912e7a4059ed70f93f536ec35bca917f63.json": "e145bcf31cacf6533756d9602ed6b7912e7a4059ed70f93f536ec35bca917f63",
+      "research/faca7672de09bab26b035936e0b7967e055b59812b316adb5d7389a5ba7e0af3.json": "faca7672de09bab26b035936e0b7967e055b59812b316adb5d7389a5ba7e0af3",
+      "research/head": "97aab82ce9ffa9376c69daccf677c8c4df0f3442600b2813795d4a63e942b7ce",
+      "research/research.sqlite": "d083fa5ffda45691bcaebba805be1d85827430a6c8494fc7f3de74f214f52181",
+      "venue/head": "1e6aee59d34d11681cd34cc9f216f733a4b2bb7ede44a9bd3b3101835da195f5",
+      "venue/venue.sqlite": "858505480902e87eb383ce0e7eec3e2a32c02f9ff9dcd986cfff05f8475919b4"
+    },
+    "resources": {
+      "ordinary": {
+        "descriptors": 23,
+        "threads": 7
+      },
+      "processes_exited": true,
+      "recovered": {
+        "descriptors": 23,
+        "threads": 7
+      }
+    },
+    "results": {
+      "replay_history:033c8bfa2b6546d98dd3ade04406995e": "4fcc6473f0f290a733a3c570e3f06ceff22bf398614b9e2220f9e4a64c88b189",
+      "run_generalized_paper:12fba633233047fb8396a7adf80b397b": "edd2973a830f227fc425c0bfd57847110b448e500129dd5f296eefff79a7890f",
+      "run_generalized_paper:e5210b2da3e147d68ff7a9f483d73123": "0350735f1986b2f7088c76ca63d49a771afdd8c8e27f7a07f8a7bfbd8f579c12",
+      "run_portfolio_research:f4b13bb8653940eea0d79f4071ed1f3e": "619e861f1dca8c9eff934abab285d36f2a4ff1cb77f205f7848b6fcaa458d2ee",
+      "run_scenario:46935bf94afb4799bdbfda2b8953ea3c": "515bd312a5ab9c82fcc20bfe967e54158a93c3d10d43c3e8191b2ca0c9c929fb"
+    },
+    "rollback_sequences": [
+      13,
+      14
+    ],
+    "stores": [
+      {
+        "count": 3,
+        "domain": "historical",
+        "identity": "369f2fde750cfb95db64cf713c8e9b93a992a0de387015b7339a7bfb05ae1d3a",
+        "schema": "phase16-replay-v1+phase193-integrity-v1",
+        "sequence": null
+      },
+      {
+        "count": 5,
+        "domain": "research",
+        "identity": "ea62b9c4b2f5801cdb2ab7ff305a3f4e787431d6b0a9efdf5d8a410753f58048",
+        "schema": "research-sqlite-v1",
+        "sequence": 15
+      },
+      {
+        "count": 2,
+        "domain": "venue",
+        "identity": "cb041f1df8e76b6c3275b6145c01f8b5edbad06b2d2692b21e9bc96e0492e985",
+        "schema": "venue-sqlite-v1",
+        "sequence": 13
+      }
+    ]
+  }
+}

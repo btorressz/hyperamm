@@ -330,6 +330,7 @@ export const api = {
       stale: boolean;
       mode: string;
       simulated: boolean;
+      recovery_read_only?: boolean;
     }>("/health"),
   vault: () => request<VaultSnapshot>("/vault"),
   accountingPnl: () => request<PnlBreakdownState>("/accounting/pnl"),

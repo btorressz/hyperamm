@@ -112,6 +112,8 @@ async def acceptance(page, report, choose_mode, capture, passed):
     await choose_mode("Pro")
     await page.goto(f"{BASE}/#/simulation/paper")
     paper = content.get_by_role("region", name="Generalized PAPER research")
+    await paper.get_by_role("button", name="Refresh discovery").click()
+    await expect(paper.get_by_text("metadata available. Check PAPER eligibility", exact=False)).to_be_visible()
     market = paper.get_by_role("combobox", name="Discovered perpetual")
     await market.select_option("HYPERLIQUID:MAINNET:HIP3_PERP:xyz:GOLD")
     await paper.get_by_role("textbox", name="Synthetic reference price").fill("2500")

@@ -1,5 +1,5 @@
 """Redacted diagnostics built from existing store owners or offline readers."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 from time import monotonic
@@ -68,8 +68,7 @@ def preflight(settings, *, deadline=None):
     deadline = deadline if deadline is not None else monotonic() + backup.WORK_SECONDS
     roots = backup.configured(settings)
     extra = [Path(path) for path in (settings.recovery_backup_root, settings.recovery_restore_root) if path]
-    present = [path for path in [*roots.values(), *extra] if path.exists()]
-    backup.disjoint(present)
+    backup.disjoint([*roots.values(), *extra])
     report = {}
     for domain in backup.DOMAINS:
         root = roots.get(domain)
@@ -105,6 +104,17 @@ def last_backup(settings, deadline):
     except Exception as exc:
         code = backup.error_code(exc)
         return dict(state="INCOMPATIBLE" if "INCOMPATIBLE" in code else "UNAVAILABLE", code=code)
+
+
+@contextmanager
+def retained_research(root, settings):
+    """Preserve verified receipt reads while overlapping configuration blocks writers."""
+    with backup.lease(root, exclusive=False) as fd:
+        owner = backup.open_store("research", root, fd, settings, deadline=monotonic() + backup.WORK_SECONDS)
+        try:
+            yield owner
+        finally:
+            owner.close()
 
 
 def recovered_open(settings):

@@ -1,0 +1,54 @@
+{
+  "checks": [
+    "Unconfigured storage and backup surface in Settings",
+    "Configured research and vault with unresolved venue quarantine",
+    "Backend shutdown disconnects terminal and fails the recovery refresh safely",
+    "Verified backup, keyboard refresh and live status, five widths and actual browser zoom",
+    "Logs and Risk links and emergency Kill remain available",
+    "Corrupt research witness and missing historical manifest are redacted and degraded",
+    "Incompatible backup application version appears as a fixed warning",
+    "Incomplete backup is unavailable",
+    "Recovered controls permit dataset inspection and emergency Kill",
+    "Recovered service keeps the original receipt and blocks fresh admission and Resume"
+  ],
+  "viewports": [
+    {
+      "viewport": 390,
+      "scroll": 390
+    },
+    {
+      "viewport": 768,
+      "scroll": 768
+    },
+    {
+      "viewport": 1024,
+      "scroll": 1024
+    },
+    {
+      "viewport": 1440,
+      "scroll": 1440
+    },
+    {
+      "viewport": 1920,
+      "scroll": 1920
+    }
+  ],
+  "page_errors": [],
+  "browser": "156.0.8078.79",
+  "zoom": {
+    "before": {
+      "width": 1440,
+      "dpr": 1
+    },
+    "after": {
+      "width": 720,
+      "dpr": 2,
+      "scroll": 720
+    }
+  },
+  "axe": {
+    "version": "4.11.1",
+    "violations": [],
+    "manual": []
+  }
+}

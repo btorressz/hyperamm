@@ -1,6 +1,6 @@
 # Local deployment and recovery
 
-Phase 19.4 supports one trusted operator and one loopback backend on Linux. Use Python 3.12 or newer with SQLite WAL support. The venue writer also requires Python's `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` binding. Vite 7 requires Node 20.19+ or 22.12+ with npm. The measured versions and fault tests are in the [acceptance report](PHASE19_4_ACCEPTANCE.md).
+Phase 19 supports one trusted operator and one loopback backend on Linux. Use Python 3.12 or newer with SQLite WAL support. The venue writer also requires Python's `SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE` binding. Vite 7 requires Node 20.19+ or 22.12+ with npm. The Phase 19.5 verification used Node 24 and the tracked `frontend/package-lock.json`. Python resolves version ranges at install time. [Measured versions and scope](PHASE19_5_ACCEPTANCE.md)
 
 The persistent-storage path uses Linux `/proc`, directory `flock`, descriptor-relative file access, file and directory `fsync`, and `renameat2(RENAME_NOREPLACE)`. Use a supported trusted local ext4, XFS, Btrfs or overlay mount with working sync semantics. Platform qualification covers the tested Linux workspace. Network and cloud-sync mounts, shared or removable filesystems without verified durable semantics, macOS and Windows require separate qualification. Run the tools as the existing store owner.
 
@@ -41,6 +41,8 @@ Configure only the domains the installation uses:
 | `RECOVERY_BACKUP_ROOT` | Separate backup parent. Configure the same path for the backend and maintenance CLI. |
 | `RECOVERY_RESTORE_ROOT` | Full path to a sealed `restore-<id>` generation for an explicitly read-only review session. Leave unset for ordinary operation. |
 
+Use disjoint roots. `ROOTS_OVERLAP` identifies an ordinary startup configuration that points multiple stores at the same directory or nests one under another. A checkpointed research journal can still serve receipts after its read-only validator succeeds. Correct the settings before restarting any affected writer.
+
 Backups contain allowlisted validated evidence only. Exclude `.env`, wallet and API credentials, connection strings, Redis data, provider caches and unrelated directories. Treat the resulting evidence as private. A vault or receipt may contain business-sensitive research input even when the package contains no wallet credentials. The local OS owner controls both the data and its witness.
 
 ## Stop, inspect, and back up
@@ -77,6 +79,8 @@ python -m app.recovery verify /absolute/private/hyperamm/restore-review/restore-
 
 3. To inspect in the browser, shut down the ordinary backend. Run the loopback backend with `RECOVERY_RESTORE_ROOT` set to the new `restore-<id>` path. Keep the independently pinned venue binding. Startup revalidates the generation and holds its store leases. Review mode uses local DEMO/PAPER diagnostics, disables Redis and external observers, and permits historical reads, health and emergency Kill. New research, Start, Resume and other mutations are blocked. Read completed research by its original job ID and compare its exact result and provenance. Replay lists stored validated datasets, including accepted legacy bytes. The review session starts no strategy and restores no terminal snapshot or discovery catalog.
 4. In Settings, open **System Recovery & Storage**. The panel reports current local checks independently of terminal freshness. The endpoint is `GET /api/v1/recovery/status` with `Cache-Control: no-store`. Logs and Risk link to Settings. A verified venue journal stays quarantined. Unknown send/cancel effects, unmanaged inventory and pending accounting remain local historical evidence. A missing unmanaged count is unresolved, never zero by implication.
+
+A verified generation can be staged and reviewed when an original volume is missing. Keep its original configured path reserved. The review terminal offers local dataset inspection, stored research and emergency Kill. `GET /api/v1/health` reports recovery mode without waiting for the full storage scan.
 5. Shut down the review backend before moving any review files. If staging or verification fails, preserve the backup, originals and abandoned stage. Start another review in a freshly provisioned empty parent. Removing the review setting on a previously ordinary, verified installation returns it to the ordinary startup path. Generation directory names remain reserved for read-only review. Ordinary startup and backup reject them as active store paths.
 
 **Promotion status: manual offline review only.** Phase 19.4 exposes no promotion command. Before considering any separately reviewed replacement procedure, stop all owners, independently verify current targets and proposed copies, preserve exact before/after identities and retain originals under their old paths. A procedure must tolerate interruption between per-root operations. Do not repoint venue execution at a previous local snapshot. A newer venue event may exist locally or at the exchange. Keep that account quarantined pending separately authorized reconciliation using current account evidence. Signed TESTNET is blocked throughout Phase 19.4.
@@ -113,4 +117,4 @@ Any result keeps venue blocked. A changed head, an unavailable current head or e
 | `DESTINATION_CAPACITY`, `BYTE_LIMIT`, `INVENTORY_LIMIT`, `SCAN_BUDGET_EXCEEDED` | Verify quotas and available space. Retain current generations under a trusted offline procedure. |
 | `RESTORE_DESTINATION_NOT_EMPTY`, `GENERATION_ALREADY_EXISTS` | Use a new empty review parent. Keep the existing copy. |
 
-Hashes establish local content identity under the trusted-owner model. Provider authenticity, data rights, market completeness, financial outcomes, current venue inventory, hardware durability and execution readiness each require separate evidence. Phase 19.5 still owns final independent failure acceptance, physical power-loss testing and broader platform qualification.
+Hashes establish local content identity under the trusted-owner model. Provider authenticity, data rights, market completeness, financial outcomes, current venue inventory, hardware durability and execution readiness each require separate evidence. [Final acceptance matrix](PHASE19_ACCEPTANCE.md)

@@ -435,6 +435,7 @@ def test_frozen_vault_restarts_before_and_after_upgrade(vault):
 
 
 @pytest.mark.parametrize("boundary,status", [
+    ("before-body-stage", "DATASET_MISSING"),
     ("before-body", "DATASET_MISSING"),
     ("after-body-sync", "MANIFEST_MISSING"),
     ("before-manifest-link", "MANIFEST_MISSING"),
@@ -468,6 +469,19 @@ def test_sigkill_during_explicit_upgrade_preserves_legacy_bytes(vault):
     assert child(vault, "upgrade", identity) == "VERIFIED_MANIFEST"
     assert child(vault, "upgrade", identity) == "VERIFIED_MANIFEST"
     assert path.read_bytes() == body
+
+
+@pytest.mark.parametrize("boundary", ["during-read", "during-catalog"])
+def test_reader_death_preserves_both_vault_classes(vault, boundary):
+    populate_legacy(vault)
+    vault.upgrade_manifest("btc-capture")
+    root = Path(vault.root)
+    before = {path.name: path.read_bytes() for path in root.iterdir()}
+    child(vault, boundary, "btc-capture", killed=True)
+    assert child(vault, "scan", "btc-capture") == {
+        "BTC-gap-fixture": "LEGACY_VALIDATED", "btc-capture": "VERIFIED_MANIFEST",
+    }
+    assert {path.name: path.read_bytes() for path in root.iterdir()} == before
 
 
 @pytest.mark.parametrize("where,status", [
@@ -520,6 +534,23 @@ def test_api_diagnostics_and_fresh_replay_fail_closed(vault, monkeypatch):
 
 def process(root, operation, identity):
     vault = HistoricalStorage(root)
+
+    def kill():
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    if operation in {"during-read", "during-catalog"}:
+        read = HistoricalStorage._read
+
+        def read_then_kill(cls, *args, **kwargs):
+            read(*args, **kwargs)
+            kill()
+
+        HistoricalStorage._read = classmethod(read_then_kill)
+        if operation == "during-read":
+            vault.read(identity)
+        else:
+            vault.summaries()
+        raise AssertionError("read boundary was not reached")
     if operation == "scan":
         try:
             return {item.dataset_id: item.integrity.status for item in vault.summaries()}
@@ -540,9 +571,15 @@ def process(root, operation, identity):
     body = entry(vault, identity)
     publish = body.with_suffix(".manifest")
     link, fsync = os.link, os.fsync
+    if operation == "before-body-stage":
+        original = vault._publish
 
-    def kill():
-        os.kill(os.getpid(), signal.SIGKILL)
+        def before_stage(fd, name, raw, **kwargs):
+            if name == body.name:
+                kill()
+            return original(fd, name, raw, **kwargs)
+
+        vault._publish = before_stage
 
     def crash_link(stage, name, **kwargs):
         if name == body.name and operation == "before-body":

@@ -1,8 +1,8 @@
 # HyperAMM — Codebase & Repository Guide
 
-Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /api/v1/recovery/status`. Backup holds the original directory leases in research, venue, historical order. Immutable readers share the existing schema, event-chain and historical-vault validators. Restored generations open only for read-only review. [Implementation and acceptance](docs/PHASE19_4_ACCEPTANCE.md)
+Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /api/v1/recovery/status`. Backup holds the original directory leases in research, venue, historical order. Immutable readers share the existing schema, event-chain and historical-vault validators. Phase 19.5 checks overlapping roots before opening active stores. Read-only review can reopen staged evidence after an original volume is lost. The health API reports review mode independently of the storage scan, and the terminal uses it to present restored evidence and emergency Kill. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md)
 
-## Phase 19.1 implementation map · review candidate
+## Phase 19.1 implementation map
 
 | Entry point | Responsibility |
 | --- | --- |

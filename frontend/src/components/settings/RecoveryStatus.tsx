@@ -18,6 +18,7 @@ const reasons: Record<string, string> = {
   HISTORICAL_BUNDLE_INCOMPLETE: "A historical dataset requirement or integrity manifest is missing.",
   INDEPENDENT_RECONCILIATION_REQUIRED: "Current account evidence requires independent reconciliation.",
   OWNER_BUSY: "Another local process holds the storage lease.",
+  ROOTS_OVERLAP: "Configure separate, non-nested storage directories.",
   SCHEMA_INCOMPATIBLE: "The store schema is incompatible with this release.",
   APPLICATION_VERSION_INCOMPATIBLE: "The backup requires a different application version.",
   BACKUP_VERSION_INCOMPATIBLE: "The backup format is incompatible with this release.",

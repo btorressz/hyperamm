@@ -1,8 +1,8 @@
 # HyperAMM — Project Summary
 
-Phase 19.4 adds coordinated local backup, fully verified staged restore and same-schema upgrade rehearsal. Settings reports each storage domain and the last validated backup. Restored evidence opens in a read-only review session with venue quarantine. [Operator runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
+Phase 19.4 merged in PR #114. It adds coordinated local backup, verified staged restore and same-schema upgrade rehearsal. Settings reports each storage domain and the last validated backup. Phase 19.5 exercises the full local recovery workflow and verifies the limits of read-only review and venue quarantine. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Operator runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 
-> **Phase 19.3 draft review.** Replay can show whether a local historical dataset has a verified manifest or passed legacy validation. The optional manifest upgrade preserves original bodies and source fingerprints. Restored research results keep their own verified receipts. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)
+> **Phase 19.3 · merged in PR #113.** Replay can show whether a local historical dataset has a verified manifest or passed legacy validation. The optional manifest upgrade preserves original bodies and source fingerprints. Restored research results keep their own verified receipts. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)
 
 > **Phase 19.2 · merged in PR #112.** A separate local venue journal preserves order and cancellation uncertainty across restart. Unsigned account inventory checks quarantine unrecognized orders. The local risk API exposes recovery status. Signed TESTNET remains blocked. [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
 

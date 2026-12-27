@@ -145,7 +145,7 @@ def main(args):
                 expect(button).to_be_focused()
                 expect(panel.get_by_role("status").first).to_contain_text("Storage check complete")
 
-                for width in (390, 768, 1440, 1920):
+                for width in (390, 768, 1024, 1440, 1920):
                     page.set_viewport_size({"width": width, "height": 950})
                     metrics = page.evaluate("({viewport:innerWidth, scroll:document.documentElement.scrollWidth})")
                     assert metrics["scroll"] <= metrics["viewport"] + 1, metrics
@@ -166,7 +166,7 @@ def main(args):
                 assert abs(after["width"] * 2 - before["width"]) <= 2 and after["scroll"] <= after["width"] + 1
                 report["zoom"] = {"before": before, "after": after}
                 page.evaluate("window.scrollTo(0, 0)")
-                page.screenshot(path=output / "recovery-200-percent.png", full_page=True)
+                page.screenshot(path=output / "recovery-200-percent.png")
                 if args.axe:
                     page.add_script_tag(path=args.axe)
                     audit = panel.evaluate("""async panel => {
@@ -178,7 +178,7 @@ def main(args):
                     }""")
                     report["axe"] = audit
                     assert not audit["violations"], audit
-                passed("Verified backup, keyboard refresh and live status, four widths and actual browser zoom")
+                passed("Verified backup, keyboard refresh and live status, five widths and actual browser zoom")
 
                 for slug in ("logs", "risk"):
                     page.goto(origin + "/#/" + slug)
@@ -218,6 +218,16 @@ def main(args):
                     manifest.write_bytes(original_manifest)
                 passed("Incompatible backup application version appears as a fixed warning")
 
+                backed_up_head = source / "research" / "head"
+                hidden_head = private / "retained-backup-head"
+                backed_up_head.rename(hidden_head)
+                try:
+                    refresh(panel)
+                    expect(panel.get_by_text("Required evidence is missing.")).to_be_visible()
+                finally:
+                    hidden_head.rename(backed_up_head)
+                passed("Incomplete backup is unavailable")
+
             recovered = config.model_copy(update={"recovery_restore_root": str(restored)})
             with serve(recovered, output / "recovered.log", port_number=backend_port, simulate_redis_failure=False) as http:
                 panel = settings()
@@ -230,12 +240,36 @@ def main(args):
                 expect(panel.get_by_text("Signed TESTNET blocked.")).to_be_visible()
                 assert page.request.get(origin + f"/api/v1/research-jobs/{job}/result").json() == receipt
                 page.goto(origin + "/#/simulation/paper-results")
+                expect(page.get_by_text("Recovery review · Read-only", exact=True)).to_be_visible()
+                expect(page.get_by_role("button", name="Run local PAPER")).to_have_count(0)
                 page.get_by_text("Restore previous research", exact=True).click()
                 page.get_by_role("combobox", name="Research job").select_option(job)
                 history = page.get_by_role("region", name="Restored research")
                 expect(history.get_by_text("Historical · Verified persisted receipt", exact=True)).to_be_visible()
                 history.get_by_text("Captured request and source fingerprints", exact=True).click()
                 expect(history.get_by_text(receipt["job"]["receipt"]["result_fingerprint"], exact=True)).to_be_visible()
+                chrome = page.context.new_page()
+                chrome.goto("chrome://settings/appearance")
+                chrome.get_by_role("combobox", name="Page zoom").select_option("1")
+                chrome.close()
+                page.bring_to_front()
+                page.wait_for_function("ratio => devicePixelRatio === ratio", arg=before["dpr"])
+                page.evaluate("window.scrollTo(0, 0)")
+                page.screenshot(path=output / "recovered-receipt.png")
+                page.get_by_role("link", name="Inspect historical datasets").click()
+                replay = page.get_by_role("region", name="Historical Replay Studio")
+                expect(replay).to_be_visible()
+                selector = replay.get_by_role("combobox", name="Historical dataset")
+                selector.select_option("btc-capture")
+                expect(replay.get_by_text("Manifest verified", exact=False).first).to_be_visible()
+                selector.select_option("BTC-gap-fixture")
+                expect(replay.get_by_text("Legacy dataset validated", exact=True).first).to_be_visible()
+                expect(replay.get_by_role("button", name="Run Historical PAPER Replay")).to_have_count(0)
+                page.goto(origin + "/#/risk")
+                expect(page.get_by_role("button", name="Resume", exact=True)).to_have_count(0)
+                page.get_by_role("button", name="Immediately activate manual kill switch").click()
+                expect(page.get_by_role("button", name="Immediately activate manual kill switch")).to_be_disabled()
+                passed("Recovered controls permit dataset inspection and emergency Kill")
                 assert http.post("/api/v1/simulation/run", json={"frames": 4}).status_code == 403
                 assert http.post("/api/v1/risk/resume").status_code == 403
                 passed("Recovered service keeps the original receipt and blocks fresh admission and Resume")

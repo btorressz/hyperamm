@@ -170,8 +170,16 @@ async def lifespan(app: FastAPI):
                 state.recovery_error = backup.error_code(exc)
                 logging.error("Recovered evidence unavailable. Read-only review remains blocked.")
         else:
+            roots = backup.configured(settings)
+            layout = list(roots.values())
+            if settings.recovery_backup_root is not None:
+                layout.append(Path(settings.recovery_backup_root))
+            overlaps = await asyncio.to_thread(backup.overlapping_paths, layout, tolerate_unavailable=True)
+            state.recovery_startup_errors.update({domain: "ROOTS_OVERLAP" for domain, root in roots.items()
+                                                  if root in overlaps})
             if settings.historical_replay_root is not None:
                 try:
+                    backup.require("historical" not in state.recovery_startup_errors, "ROOTS_OVERLAP")
                     backup.require_active_path(settings.historical_replay_root)
                 except backup.RecoveryError as exc:
                     state.historical_replay_root = None
@@ -181,12 +189,19 @@ async def lifespan(app: FastAPI):
                 state.research_journal = state.simulation_executor.journal = journal
                 try:
                     backup.require_active_path(settings.research_store_root)
-                    await finish_owned(asyncio.to_thread(resources.enter_context, journal))
+                    if roots["research"] in overlaps:
+                        # The configured executor keeps an unavailable writer. A checkpointed,
+                        # strictly verified snapshot may still serve prior immutable receipts.
+                        reader = recovery_status.retained_research(roots["research"], settings)
+                        state.research_journal = await finish_owned(asyncio.to_thread(resources.enter_context, reader))
+                    else:
+                        await finish_owned(asyncio.to_thread(resources.enter_context, journal))
                 except Exception as exc:
-                    state.recovery_startup_errors["research"] = backup.error_code(exc)
+                    state.recovery_startup_errors.setdefault("research", backup.error_code(exc))
                     logging.error("Research store unavailable. Durable research admission blocked.")
             if settings.venue_intent_store_root is not None:
                 try:
+                    backup.require("venue" not in state.recovery_startup_errors, "ROOTS_OVERLAP")
                     backup.require_active_path(settings.venue_intent_store_root)
                     if settings.venue_intent_journal_id is None:
                         raise backup.RecoveryError("VENUE_BINDING_REQUIRED")

@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 19.4 draft review
+## Unreleased · Phase 19.5 recovery acceptance
+
+- Block writers for overlapping active store roots while preserving verified receipt reads. Allow verified staging and offline review after loss of an original volume.
+- Keep recovered market-metadata reads offline and show read-only research, dataset evidence and emergency Kill in the review terminal. [Acceptance](docs/PHASE19_5_ACCEPTANCE.md)
+
+## Phase 19.4 · merged PR #114
 
 - Added coordinated offline backups of the three existing storage domains, strict sealed-inventory verification, staged restore and same-schema upgrade rehearsal.
 - Added local read-only recovery diagnostics in Settings. Recovered mode preserves research evidence, historical dataset bytes and unresolved venue intent. Promotion remains a manual offline review. [Runbook](docs/PHASE19_RECOVERY_RUNBOOK.md) · [Acceptance](docs/PHASE19_4_ACCEPTANCE.md)

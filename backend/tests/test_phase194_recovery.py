@@ -145,6 +145,7 @@ def test_backup_scope_and_restore(private, domains):
     ("manifest-digest", "EVIDENCE_INCONSISTENT"), ("manifest-added-field", "EVIDENCE_INCONSISTENT"),
     ("missing", "EVIDENCE_MISSING"), ("truncated", "EVIDENCE_INCONSISTENT"),
     ("changed", "BACKUP_FILE_HASH_MISMATCH"), ("extra", "UNEXPECTED_STORE_ENTRY"),
+    ("missing-domain", "UNEXPECTED_GENERATION_ENTRY"),
     ("root-extra", "UNEXPECTED_GENERATION_ENTRY"), ("future", "BACKUP_VERSION_INCOMPATIBLE"),
     ("old-app", "APPLICATION_VERSION_INCOMPATIBLE"), ("future-app", "APPLICATION_VERSION_INCOMPATIBLE"),
     ("symlink", "EVIDENCE_INCONSISTENT"), ("unsafe-mode", "EVIDENCE_INCONSISTENT"),
@@ -172,6 +173,8 @@ def test_declines_altered_generation(private, mutation, code):
         head.unlink()
     elif mutation == "changed":
         head.write_bytes(b"1" * 64)
+    elif mutation == "missing-domain":
+        head.parent.rename(private / "detached-copy")
     elif mutation == "extra":
         (head.parent / "arbitrary.bin").touch(0o600)
     elif mutation == "root-extra":
@@ -284,13 +287,26 @@ def test_alias_nested_active_and_racing_owner(private, monkeypatch):
         assert working.result(timeout=20)
 
 
-@pytest.mark.parametrize("fault", ["full", "fsync", "capacity", "witness"])
+@pytest.mark.parametrize("fault", ["full", "fsync", "capacity", "witness", "short-write", "scan-timeout"])
 def test_failed_generation_retains_prior_backup(private, monkeypatch, fault):
     settings = configure(private, ("research",))
     seed(settings)
     source, _ = generation(settings)
     before = checksums(source)
     original = backup._copy
+    stream = backup._stream
+
+    class ShortWriter:
+        def __init__(self, output):
+            self.output = output
+
+        def write(self, data):
+            return self.output.write(data[:-1])
+
+    def stream_with_short_write(fd, name, deadline, output=None, *, reserved_size=None):
+        if output is not None:
+            output = ShortWriter(output)
+        return stream(fd, name, deadline, output, reserved_size=reserved_size)
 
     def fail_copy(*args):
         if fault == "full":
@@ -303,15 +319,20 @@ def test_failed_generation_retains_prior_backup(private, monkeypatch, fault):
             patch.setattr(backup, "_copy", fail_copy)
         elif fault == "fsync":
             patch.setattr(backup, "_sync", lambda _: (_ for _ in ()).throw(OSError(errno.EIO, "fixture")))
+        elif fault == "short-write":
+            patch.setattr(backup, "_stream", stream_with_short_write)
+        elif fault == "scan-timeout":
+            patch.setattr(backup, "WORK_SECONDS", 0)
         else:
             patch.setattr(backup, "RESERVE_BYTES", 10**18)
         check_error(lambda: generation(settings), {
             "full": "FILESYSTEM_UNAVAILABLE", "fsync": "FILESYSTEM_UNAVAILABLE",
             "capacity": "DESTINATION_CAPACITY", "witness": "SOURCE_CHANGED",
+            "short-write": "BACKUP_INVENTORY_MISMATCH", "scan-timeout": "SCAN_BUDGET_EXCEEDED",
         }[fault])
     assert checksums(source) == before
     assert len(list(source.parent.glob("backup-*"))) == 1
-    assert bool(list(source.parent.glob(".stage-*"))) == (fault != "capacity")
+    assert bool(list(source.parent.glob(".stage-*"))) == (fault not in {"capacity", "scan-timeout"})
     with backup.verified_generation(source, settings):
         pass
 
@@ -332,7 +353,7 @@ def environment(settings):
 
 
 @contextmanager
-def serve(settings, log, *, port_number=0, simulate_redis_failure=True):
+def serve(settings, log, *, port_number=0, simulate_redis_failure=True, crash_during_review_cleanup=False):
     if not port_number:
         with socket.socket() as port:
             port.bind(("127.0.0.1", 0))
@@ -341,7 +362,8 @@ def serve(settings, log, *, port_number=0, simulate_redis_failure=True):
     if not simulate_redis_failure:
         env["REDIS_ENABLED"] = "false"
     with log.open("wb") as output, httpx.Client(base_url=f"http://127.0.0.1:{port_number}", timeout=25) as http:
-        proc = subprocess.Popen([sys.executable, str(PROCESS), "serve", str(port_number)],
+        action = "serve:review-cleanup" if crash_during_review_cleanup else "serve"
+        proc = subprocess.Popen([sys.executable, str(PROCESS), action, str(port_number)],
                                 cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT)
         try:
             deadline = time.monotonic() + 20
@@ -364,8 +386,11 @@ def serve(settings, log, *, port_number=0, simulate_redis_failure=True):
                 proc.kill()
                 proc.wait(timeout=5)
                 pytest.fail("backend drain exceeded fixture bound")
-            assert proc.returncode in (0, -signal.SIGTERM), log.read_text()[-6000:]
-            assert "Application shutdown complete." in log.read_text(), log.read_text()[-6000:]
+            if crash_during_review_cleanup:
+                assert proc.returncode == -signal.SIGKILL, log.read_text()[-6000:]
+            else:
+                assert proc.returncode in (0, -signal.SIGTERM), log.read_text()[-6000:]
+                assert "Application shutdown complete." in log.read_text(), log.read_text()[-6000:]
 
 
 def cli(settings, *args, fault=None):

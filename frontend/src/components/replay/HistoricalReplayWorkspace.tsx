@@ -26,7 +26,7 @@ function boundedInteger(value:string,min:number,max:number): number|null {
   const n=Number(value);
   return Number.isSafeInteger(n)&&n>=min&&n<=max?n:null;
 }
-export function HistoricalReplayWorkspace() {
+export function HistoricalReplayWorkspace({readOnly=false}: {readOnly?:boolean}) {
   const [selected,setSelected]=useState('');
   const [paper,setPaper]=useState(researchPaperDefaults);
   const [sizeDecimals,setSizeDecimals]=useState('5');
@@ -80,7 +80,7 @@ export function HistoricalReplayWorkspace() {
     (validAge===null?'Component age must be 0–30000 ms.':null) ||
     (validInterval===null?'Frame interval must be 1–60000 ms.':null);
   const run=async()=>{
-    if(busy.current||!item||!provenance.data||provenance.isError||provenance.isFetching||catalog.isError||catalog.isFetching||validation||validSize===null||validFrames===null||validAge===null||validInterval===null)return;
+    if(readOnly||busy.current||!item||!provenance.data||provenance.isError||provenance.isFetching||catalog.isError||catalog.isFetching||validation||validSize===null||validFrames===null||validAge===null||validInterval===null)return;
     const epoch=++requestEpoch.current;
     submitted.current=true;busy.current=true;setRetired(false);setPending(true);setError('');setResult(null);setPlaying(false);
     const captured={dataset_id:item.dataset_id,dataset_fingerprint:item.dataset_fingerprint,market:item.market,
@@ -116,7 +116,7 @@ export function HistoricalReplayWorkspace() {
       showIntegrity={!catalog.isFetching&&!provenance.isError&&!error}/>
     {item&&provenance.isError&&<StatusBanner tone="bad">Selected dataset provenance is unavailable or has changed. Reload the catalog before running. <button type="button" disabled={pending||provenance.isFetching} onClick={()=>void provenance.refetch()}>Retry provenance</button></StatusBanner>}
     {item&&provenance.isError&&<ResearchDiagnostics error={provenance.error ?? 'Provenance mismatch'}/>} 
-    <ReplayExecutionAssumptions paper={paper} change={updateModel}
+    {!readOnly&&<><ReplayExecutionAssumptions paper={paper} change={updateModel}
       sizeDecimals={sizeDecimals} setSizeDecimals={changeNumber(setSizeDecimals)}
       maxFrames={maxFrames} setMaxFrames={changeNumber(setMaxFrames)}
       maxAge={maxAge} setMaxAge={changeNumber(setMaxAge)}
@@ -150,6 +150,7 @@ export function HistoricalReplayWorkspace() {
       </>}
     </div>}
     {!result&&!pending&&<Empty>No replay has been run in this view. Stored datasets cannot be uploaded, deleted or modified here.</Empty>}
+    </>}
     <ReplayProvenance summary={item} provenance={provenance.data??null} result={currentResult} frame={frame}/>
     <StatusBanner>Historical prices and execution outcomes are bounded PAPER research, not calibrated fills or independently verified complete native market history. Source licenses remain unverified. Changing browser controls never deploys strategy changes.</StatusBanner>
   </section>;

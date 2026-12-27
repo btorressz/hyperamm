@@ -1,8 +1,10 @@
 # Phase 19.0 — Durable State Architecture, Contracts & Threat Model
 
+> **Phase 19.5 review.** Each failed store retains its own diagnostics. Startup excludes overlapping domains before opening their owners. The offline barrier still captures all configured domains together. Recovery during loss of an original volume uses a separately sealed copy. Recovered market metadata stays offline. [Cross-store acceptance](PHASE19_ACCEPTANCE.md)
+
 > **Phase 19.4 implementation.** Coordinated offline backup holds all configured store leases before capture. Verified staging and recovered read-only inspection preserve the three independent store contracts. Multi-root promotion is deferred. [Operator runbook](PHASE19_RECOVERY_RUNBOOK.md) · [Acceptance](PHASE19_4_ACCEPTANCE.md)
 
-> **Phase 19.3 review candidate.** The Phase 16 vault retains its original dataset schema and bodies. New admissions publish a required manifest, and operators can explicitly add one to legacy data. The Replay catalog exposes local integrity under the existing read-only boundary. [Implementation and acceptance](PHASE19_3_ACCEPTANCE.md)
+> **Phase 19.3 · merged in PR #113.** The Phase 16 vault retains its original dataset schema and bodies. New admissions publish a required manifest, and operators can explicitly add one to legacy data. The Replay catalog exposes local integrity under the existing read-only boundary. [Implementation and acceptance](PHASE19_3_ACCEPTANCE.md)
 
 > **December 25, 2026 update.** [Phase 19.1 implementation and acceptance](PHASE19_1_ACCEPTANCE.md) covers the opt-in local research journal and historical receipt reader. The [Phase 19.2 review candidate](PHASE19_2_ACCEPTANCE.md) adds a separate venue-intent store and unsigned reconciliation. The original Phase 19.0 design record follows.
 
