@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import asyncio
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING, ROUND_DOWN, localcontext
-from datetime import datetime, timezone
 from enum import StrEnum
 from app.market_data.models import utcnow
 from app.market_data.perp_context import PerpPositionContext, normalize_user_position_context
 from .fills import OrderHistory
 from .models import OrderRequest, StrategyOrder, OrderStatus
-from .venue_inventory import ACCOUNT, TESTNET_URL, InventoryError, VenueOrder, order_id, read_open_orders
+from .venue_inventory import (
+    ACCOUNT, INVENTORY_MAX_AGE, MAX_STATUS_CHECKS, TESTNET_URL, InventoryError,
+    client_cloid, order_id, order_state, read_open_orders, terminal_order,
+)
 
 
 class VenueReadiness(StrEnum):
@@ -22,8 +24,8 @@ class HyperliquidTestnetExecutionAdapter:
     """Guarded testnet-only adapter. Mainnet execution is deliberately absent."""
 
     _sdk_timeout = 15.0
-    _inventory_max_age = 10.0
-    _max_order_status_checks = 16
+    _inventory_max_age = INVENTORY_MAX_AGE
+    _max_order_status_checks = MAX_STATUS_CHECKS
 
     def __init__(self, *, enabled: bool, private_key: str | None, account_address: str | None, base_url: str, venue_info=None, exchange=None):
         self.enabled=enabled
@@ -109,10 +111,8 @@ class HyperliquidTestnetExecutionAdapter:
 
     @staticmethod
     def _cloid(client_order_id: str):
-        import hashlib
         from hyperliquid.utils.types import Cloid
-        raw="0x"+hashlib.md5(client_order_id.encode(), usedforsecurity=False).hexdigest()
-        return Cloid.from_str(raw)
+        return Cloid.from_str(client_cloid(client_order_id))
 
     @staticmethod
     def normalize_order_request(exchange, req: OrderRequest) -> OrderRequest:
@@ -453,27 +453,7 @@ class HyperliquidTestnetExecutionAdapter:
         filled = row.original - row.remaining
         if filled < order.filled_size:
             raise InventoryError("venue fill evidence regressed")
-        if status == "open":
-            mapped = OrderStatus.PARTIALLY_FILLED if filled else OrderStatus.OPEN
-        elif status == "filled" and not row.remaining:
-            mapped = OrderStatus.FILLED
-        elif status in {
-            "canceled", "marginCanceled", "vaultWithdrawalCanceled", "openInterestCapCanceled",
-            "selfTradeCanceled", "reduceOnlyCanceled", "siblingFilledCanceled", "delistedCanceled",
-            "liquidatedCanceled", "scheduledCancel", "expired",
-        }:
-            mapped = OrderStatus.CANCELLED
-        elif status in {
-            "rejected", "tickRejected", "minTradeNtlRejected", "perpMarginRejected",
-            "reduceOnlyRejected", "badAloPxRejected", "iocCancelRejected", "badTriggerPxRejected",
-            "marketOrderNoLiquidityRejected", "positionIncreaseAtOpenInterestCapRejected",
-            "positionFlipAtOpenInterestCapRejected", "tooAggressiveAtOpenInterestCapRejected",
-            "openInterestIncreaseRejected", "insufficientSpotBalanceRejected", "oracleRejected",
-            "perpMaxPositionRejected", "postOnlyRejected",
-        }:
-            mapped = OrderStatus.REJECTED
-        else:
-            raise InventoryError("unknown or contradictory venue order status")
+        mapped = OrderStatus(order_state(row, status))
         if (order.status, order.filled_size, order.venue_order_id) == (mapped, filled, row.oid):
             return {}
         return {"status": mapped, "filled_size": filled, "venue_order_id": row.oid,
@@ -566,19 +546,10 @@ class HyperliquidTestnetExecutionAdapter:
             result = await self._sdk_call(info.query_order_by_oid, address, int(order.venue_order_id))
         else:
             result = await self._sdk_call(info.query_order_by_cloid, address, self._cloid(order.client_order_id))
-        if not isinstance(result, dict) or result.get("status") != "order" or not isinstance(result.get("order"), dict):
-            raise InventoryError("venue order status unknown")
-        update = result["order"]
-        status = update.get("status")
-        if not isinstance(status, str) or status == "open":
-            raise InventoryError("venue status conflicts with missing open order")
-        raw_time = update.get("statusTimestamp")
-        if type(raw_time) is not int or not 0 < raw_time <= int(utcnow().timestamp() * 1000):
-            raise InventoryError("invalid venue status timestamp")
-        row = VenueOrder.parse(update.get("order"), address, active=False)
+        row, status, timestamp = terminal_order(result, address, utcnow())
         if order.venue_order_id is None and row.cloid != self._cloid(order.client_order_id).to_raw():
             raise InventoryError("venue status lacks matching client order identity")
-        return self._venue_order_update(order, row, status, datetime.fromtimestamp(raw_time / 1000, timezone.utc))
+        return self._venue_order_update(order, row, status, timestamp)
 
     async def submit_orders(self, orders: list[OrderRequest]) -> list[StrategyOrder]:
         self._require_enabled()

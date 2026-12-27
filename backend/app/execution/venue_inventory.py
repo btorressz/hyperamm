@@ -1,6 +1,8 @@
 """Normalize Hyperliquid account inventory before it can affect execution."""
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from hashlib import md5
+from datetime import datetime, timezone
 import re
 
 
@@ -10,7 +12,9 @@ _CLOID = re.compile(r"0x[0-9a-fA-F]{32}")
 _COIN = re.compile(r"(?:[A-Za-z0-9_.-]+:)?[A-Za-z0-9_.@/-]{1,64}")
 _DEX = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 _MAX_DEXS = 32
-_MAX_OPEN_ORDERS = 2000
+MAX_OPEN_ORDERS = 2000
+MAX_STATUS_CHECKS = 16
+INVENTORY_MAX_AGE = 10.0
 
 
 class InventoryError(RuntimeError):
@@ -69,7 +73,7 @@ class VenueOrder:
                    cloid.lower() if cloid is not None else None)
 
 
-def read_open_orders(info, address):
+def read_open_orders(info, address, *, expected_counts=None):
     """Fetch the Core/spot scope and each named perp DEX for the same account."""
     dexs = info.perp_dexs()
     if not isinstance(dexs, list) or not dexs or dexs[0] is not None or len(dexs) > _MAX_DEXS:
@@ -81,12 +85,17 @@ def read_open_orders(info, address):
             raise InventoryError("invalid venue account market scope")
         scopes.append(name)
 
+    if expected_counts is not None and set(scopes) != expected_counts.keys():
+        raise InventoryError("incomplete venue market scopes")
+
     by_oid = {}
     cloids = set()
     for scope in scopes:
         rows = info.frontend_open_orders(address, scope)
-        if not isinstance(rows, list) or len(by_oid) + len(rows) >= _MAX_OPEN_ORDERS:
+        if not isinstance(rows, list) or len(by_oid) + len(rows) >= MAX_OPEN_ORDERS:
             raise InventoryError("incomplete venue open-order inventory")
+        if expected_counts is not None and len(rows) != expected_counts[scope]:
+            raise InventoryError("venue open-order count disagrees with scope receipt")
         for raw in rows:
             row = VenueOrder.parse(raw, address, active=True)
             if row.coin.rpartition(":")[0] != scope:
@@ -100,3 +109,46 @@ def read_open_orders(info, address):
             if row.cloid is not None:
                 cloids.add(row.cloid)
     return by_oid
+
+
+def client_cloid(client_order_id):
+    return "0x" + md5(client_order_id.encode(), usedforsecurity=False).hexdigest()
+
+
+def order_state(row, status):
+    if status == "open":
+        mapped = "PARTIALLY_FILLED" if row.remaining < row.original else "OPEN"
+    elif status == "filled" and not row.remaining:
+        mapped = "FILLED"
+    elif status in {
+        "canceled", "marginCanceled", "vaultWithdrawalCanceled", "openInterestCapCanceled",
+        "selfTradeCanceled", "reduceOnlyCanceled", "siblingFilledCanceled", "delistedCanceled",
+        "liquidatedCanceled", "scheduledCancel", "expired",
+    }:
+        mapped = "CANCELLED"
+    elif status in {
+        "rejected", "tickRejected", "minTradeNtlRejected", "perpMarginRejected",
+        "reduceOnlyRejected", "badAloPxRejected", "iocCancelRejected", "badTriggerPxRejected",
+        "marketOrderNoLiquidityRejected", "positionIncreaseAtOpenInterestCapRejected",
+        "positionFlipAtOpenInterestCapRejected", "tooAggressiveAtOpenInterestCapRejected",
+        "openInterestIncreaseRejected", "insufficientSpotBalanceRejected", "oracleRejected",
+        "perpMaxPositionRejected", "postOnlyRejected",
+    }:
+        mapped = "REJECTED"
+    else:
+        raise InventoryError("unknown or contradictory venue order status")
+    return mapped
+
+
+def terminal_order(result, address, now):
+    if not isinstance(result, dict) or result.get("status") != "order" or not isinstance(result.get("order"), dict):
+        raise InventoryError("venue order status unknown")
+    update = result["order"]
+    status = update.get("status")
+    if not isinstance(status, str) or status == "open":
+        raise InventoryError("venue status conflicts with missing open order")
+    raw_time = update.get("statusTimestamp")
+    if type(raw_time) is not int or not 0 < raw_time <= int(now.timestamp() * 1000):
+        raise InventoryError("invalid venue status timestamp")
+    row = VenueOrder.parse(update.get("order"), address, active=False)
+    return row, status, datetime.fromtimestamp(raw_time / 1000, timezone.utc)

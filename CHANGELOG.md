@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 19.1 review candidate
+## Unreleased · Phase 19.2 review candidate
+
+- Added optional local venue-intent storage, durable send and cancel fences, and restart quarantine verified with unsigned fixtures.
+- Added redacted journal and unresolved-exposure diagnostics to the local risk GET. Signed TESTNET remains blocked. [Acceptance](docs/PHASE19_2_ACCEPTANCE.md)
+
+## Phase 19.1 · merged PR #111
 
 - Added an optional single-owner research journal and immutable accepted results for all ten Phase 19 operations. Existing POST response bodies remain unchanged. Interrupted jobs never rerun automatically.
 - Added verified, read-only history to the existing research workspaces. Signed TESTNET remains blocked. See the [acceptance record](docs/PHASE19_1_ACCEPTANCE.md) for Linux storage requirements, fault tests and remaining gates.
@@ -9,7 +14,7 @@
 
 All notable merged changes to **HyperAMM** are documented here in reverse chronological order. Entries describe the scope accepted at the time, **not** blanket production, live trading, exchange-data licensing, or cross-platform readiness.
 
-**Latest verified merged milestone:** [PR #110](https://github.com/btorressz/hyperamm/pull/110) — Phase 19.0, merged **2026-12-21 (UTC)**. Phase 19.0 adds **architecture and passive validation contracts only**; active durable research persistence, restart recovery, account intent journaling, SQLite migrations, signed TESTNET and production deployment remain **unimplemented/unaccepted**. The bounded loopback DEMO/PAPER release candidate passed scoped Phase 18.7F acceptance; all 11 original Audit 4.0 findings received local/fixture remediation in H-A–H-D, without certifying signed venue execution.
+**Latest verified merged milestone:** [PR #111](https://github.com/btorressz/hyperamm/pull/111) — Phase 19.1 durable research receipts and historical restore. [Acceptance](docs/PHASE19_1_ACCEPTANCE.md)
 
 Dates below use **GitHub merge dates (UTC)**, which can differ from U.S. Pacific local dates. Test numbers refer to the linked PR's reported execution, not to checks rerun by this changelog update. Older headings historically used “Unreleased” despite merged PRs; dates and links are now supplied where the corresponding merged PR could be verified. Retained historical snapshots and their then-current rollout claims may be superseded by later entries.
 

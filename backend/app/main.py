@@ -9,6 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from app.api import research_jobs
 from app.recovery.journal import ResearchJournal
+from app.recovery.venue_journal import VenueIntentJournal
 from app.deployment import LocalOnlyBoundary, validate_local_deployment
 from app.diagnostics import sanitize_public_text
 from app.config import get_settings
@@ -47,6 +48,7 @@ async def lifespan(app: FastAPI):
     budget = app.state.hyperliquid_budget = HyperliquidBudget(settings.hyperliquid_rest_weight_per_minute)
     app.state.runtime = HyperAmmRuntime(settings, provider_budget=budget)
     owned_journal = None
+    venue_journal = None
     app.state.research_reads = set()
     app.state.research_journal = None
     app.state.simulation_executor = SimulationExecutor()
@@ -65,6 +67,24 @@ async def lifespan(app: FastAPI):
     app.state.redis_infrastructure = None
     infrastructure = None
     try:
+        if settings.venue_intent_store_root is not None:
+            try:
+                if settings.venue_intent_journal_id is None:
+                    raise ValueError("expected venue journal ID is required")
+                candidate = VenueIntentJournal(settings.venue_intent_store_root,
+                                               settings.venue_intent_account_fingerprint,
+                                               journal_id=settings.venue_intent_journal_id)
+                opening = asyncio.create_task(asyncio.to_thread(candidate.open))
+                try:
+                    venue_journal = await asyncio.shield(opening)
+                except asyncio.CancelledError:
+                    result, = await asyncio.gather(opening, return_exceptions=True)
+                    if isinstance(result, VenueIntentJournal):
+                        venue_journal = result
+                    raise
+                app.state.runtime.venue_intent_journal = venue_journal
+            except Exception:
+                logging.error("Venue intent journal unavailable. Venue recovery blocked.")
         if settings.research_store_root is not None:
             journal = ResearchJournal(settings.research_store_root)
             app.state.research_journal = app.state.simulation_executor.journal = journal
@@ -97,6 +117,11 @@ async def lifespan(app: FastAPI):
                     await asyncio.gather(*app.state.research_reads, return_exceptions=True)
                     await asyncio.to_thread(owned_journal.close)
         finally:
+            if venue_journal is not None:
+                try:
+                    await asyncio.to_thread(venue_journal.close)
+                except Exception:
+                    logging.error("Venue intent journal shutdown could not verify storage.")
             try:
                 try:
                     try:

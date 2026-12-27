@@ -2,7 +2,7 @@
 
 These Pydantic types DO NOT persist state or authorize research, account, venue,
 order, execution, or replay activity. H-B signed TESTNET rejection is unchanged.
-Store writers/recovery verifiers are deliberately deferred to Phases 19.1/19.2.
+Store writers and recovery verifiers live outside these passive contracts.
 """
 from __future__ import annotations
 
@@ -171,6 +171,17 @@ class JournalManifest(RecoveryContract):
         return self
 
 
+# Independent terminal status can discover a cancellation without a local cancel
+# fence. An unsent cancel can also race a venue fill or external cancellation.
+_INTENT_V2_STATUS_TRANSITIONS = {
+    "MAY_HAVE_SENT": {"CANCELLED"},
+    "ACKNOWLEDGED": {"CANCELLED"},
+    "OPEN": {"CANCELLED", "OPEN"},
+    "PARTIALLY_FILLED": {"CANCELLED"},
+    "CANCEL_PENDING": {"CANCELLED", "PARTIALLY_FILLED"},
+}
+
+
 class IntentJournalTransition(RecoveryContract):
     """One passive TESTNET/Core venue-intent transition, not a signing permit.
 
@@ -178,7 +189,7 @@ class IntentJournalTransition(RecoveryContract):
     storage layer must verify both chains and atomic commit ordering.
     """
 
-    contract_version: Literal["phase19-intent-journal-v1"] = "phase19-intent-journal-v1"
+    contract_version: Literal["phase19-intent-journal-v1", "phase19-intent-journal-v2"] = "phase19-intent-journal-v1"
     journal_id: OpaqueId
     journal_sequence: StrictInt = Field(ge=1)
     previous_journal_fingerprint: Digest
@@ -202,7 +213,13 @@ class IntentJournalTransition(RecoveryContract):
 
     @model_validator(mode="after")
     def legal_transition(self):
-        if self.state not in INTENT_TRANSITIONS[self.previous_state]:
+        independent_status = (
+            self.contract_version == "phase19-intent-journal-v2"
+            and (self.origin == "VENUE_ORDER_STATUS" or
+                 (self.origin == "VENUE_ACCOUNT_INVENTORY" and self.state in {"OPEN", "PARTIALLY_FILLED"}))
+            and self.state in _INTENT_V2_STATUS_TRANSITIONS.get(self.previous_state, ())
+        )
+        if self.state not in INTENT_TRANSITIONS[self.previous_state] and not independent_status:
             raise ValueError("invalid venue intent lifecycle transition")
         if (self.revision == 1) != (self.previous_state is None):
             raise ValueError("initial venue intent transition requires revision one")

@@ -120,15 +120,15 @@ def publish(fd, name, raw):
     require(read(fd, name, len(raw)) == raw)
 
 
-def check_database(fd, entries):
+def check_database(fd, entries, *, database=DB):
     """Check physical format before allowing SQLite to recover or checkpoint."""
-    require(DB in entries and "head" in entries and entries[DB].st_size >= 512)
-    with os.fdopen(os.open(DB, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
+    require(database in entries and "head" in entries and entries[database].st_size >= 512)
+    with os.fdopen(os.open(database, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb") as stream:
         header = stream.read(100)
     require(header[:16] == b"SQLite format 3\0" and header[18:20] == b"\x02\x02")
     page = int.from_bytes(header[16:18])
-    require(page == 4096 and entries[DB].st_size % page == 0)
-    wal = DB + "-wal"
+    require(page == 4096 and entries[database].st_size % page == 0)
+    wal = database + "-wal"
     if wal in entries and entries[wal].st_size:
         raw = read(fd, wal)
         require(len(raw) >= 32 and (len(raw) - 32) % (page + 24) == 0
