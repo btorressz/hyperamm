@@ -65,10 +65,10 @@ The test environment is Debian 13 Linux x86-64, Python 3.12.14, SQLite 3.53.1, p
 | Verification | Result |
 | --- | --- |
 | Phase 19.0–19.3 plus Phase 16.6C.2 | 246 predecessor cases passed in the development integration run. |
-| Phase 19.4 focused recovery | Pending final rerun. |
-| Full backend | Running. |
-| Frontend | npm lockfile installation passed. TypeScript, unit tests and Vite production verification are recorded below. |
-| Chromium recovery workflow | Core Settings, corruption, restart and accessibility workflows passed. Extended version-warning and restored receipt UI checks are running. |
+| Phase 19.4 focused recovery | 50 passed, including 49 recovery cases and the existing Phase 16 storage import-boundary test. One Starlette TestClient/httpx deprecation warning. |
+| Full backend | 4,408 passed, zero failures or skips, six warnings in 21m 38.12s. Covers Phase 16–19, Audit H-A through H-D, startup/shutdown, Redis, Kill, provider lifecycle, RiskFirewall and FinalQuoteAuthorization. |
+| Frontend | npm lockfile installation, TypeScript, 969 tests and Vite production build passed. npm reported the esbuild install-script notice. Vite reported the existing dependency directives and chunk size warnings. |
+| Chromium recovery workflow | Eight workflows passed, including real backend shutdown/restart, Redis-independent browser diagnostics, a simulated provider HTTP 429, corrupt evidence, incompatible backup version, verified backup and restored research selection with the exact result fingerprint. No page errors. |
 
 Reproduce from `backend/`:
 
@@ -78,7 +78,11 @@ python -m pytest -q -s tests/test_phase194_recovery.py::test_real_server_backup_
 python -m pytest -q -rs --tb=short
 ```
 
-From `frontend/` run `npm ci`, `npm run typecheck`, `npm test` and `npm run build`. From the repository root run `python frontend/tests/browser-phase194.py --output "$OUT/recovery" --axe "$AXE"` with Playwright installed. The browser driver runs against loopback and produces a compact JSON report and three recovery screenshots in its output directory.
+From `frontend/` run `npm ci`, `npm run typecheck`, `npm test` and `npm run build`. From the repository root run `python frontend/tests/browser-phase194.py --output "$OUT/recovery" --axe "$AXE"` with Playwright installed. The browser driver runs against loopback and produces `report.json` and three screenshots in its output directory. The final run measured scroll width equal to viewport width at 390, 768, 1440 and 1920 px. Chromium page zoom changed CSS width from 1440 to 720 and device pixel ratio from 1 to 2. Keyboard refresh retained focus and announced completion. Axe 4.14.1 found zero WCAG 2.0/2.1 A or AA violations in the recovery panel at 200% zoom. The screenshots show the 390 px, 1440 px and zoomed Settings results. Manual screen-reader testing remains open.
+
+The full backend warnings were one Starlette TestClient/httpx deprecation, one scikit-learn logistic regression deprecation, one Pydantic warning for the intentionally tampered portfolio fixture, and three Pydantic instance field-access deprecations in the existing advisory test. Python compilation, startup script syntax and `git diff --check` passed.
+
+An earlier backend run caught the Phase 16 import-boundary test. The final implementation uses a read-only facade owned by the existing historical vault. The browser driver uses a persistent Chromium profile for real browser zoom and a local terminal without the deliberately unavailable Redis fixture used by the backend restart test.
 
 ## Remaining gates
 
