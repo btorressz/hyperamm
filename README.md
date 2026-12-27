@@ -5,7 +5,9 @@
 
 > **Open source · active development · local/single-operator architecture.** This repository is an engineering and research project, **not** a production-ready trading service, investment product, custody system or verified profitable strategy. PAPER/DEMO is the default. Signed TESTNET is blocked after Audit 4.0H-B. No mainnet trading, withdrawal, transfer or bridging path is implemented.
 
-## Current project status — Phase 18.7F release candidate
+## Current project status — Phase 19 recovery review
+
+The merged Phase 19 implementation preserves completed research receipts, unsigned venue uncertainty and original historical dataset bytes in three independent private stores. The local maintenance CLI produces verified backups and separate read-only review copies. The Phase 19.5 draft records independent acceptance and the remaining rollout gates. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Recovery runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 
 Phase 18.7F records **PASS** for bounded loopback DEMO/PAPER research. The candidate verifies the 13-route terminal, both AMMs, nine agents, native portfolio, Core/HIP-3 Explorer and the separately labeled public observations. Signed TESTNET, wider browser/platform coverage and durable recovery have individual gates. [Final acceptance](docs/PHASE18_7_FINAL_ACCEPTANCE.md) · [Release runbook](docs/PHASE18_RELEASE_RUNBOOK.md)
 
@@ -133,7 +135,7 @@ npm test
 npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Terminal: `http://127.0.0.1:5173`. Vite proxies `/api` and `/ws` to the local backend. These are instructions to reproduce validation, not claims that the latest full suite is green. See [tests and acceptance](#tests-and-acceptance).
+The terminal is available at `http://127.0.0.1:5173`. Vite proxies `/api` and `/ws` to the local backend. `npm ci` uses the tracked frontend lockfile. Python resolves the ranges in the backend manifest at install time. [Tests and acceptance](#tests-and-acceptance)
 
 ## Market modes and independent native observation
 

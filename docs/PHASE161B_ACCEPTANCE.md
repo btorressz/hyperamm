@@ -1,6 +1,6 @@
 # Phase 16.1B — Historical Import Validation, Storage & Adversarial Acceptance
 
-> **Phase 19.3 review candidate.** The original dataset format, importer and identity rules still apply. New vault admissions also require a matching manifest. Existing datasets remain usable through explicit legacy validation. [Operator procedure and storage states](PHASE19_3_ACCEPTANCE.md)
+> **Phase 19.3 · merged in PR #113.** The original dataset format, importer and identity rules still apply. New vault admissions also require a matching manifest. Existing datasets remain usable through explicit legacy validation. [Operator procedure and storage states](PHASE19_3_ACCEPTANCE.md)
 
 Base: `main` at `7001e070b7094c5fdcde055e3240cfb73c089a6b`, merged PR #56.
 Scope is additive: three isolated research modules, their native acceptance tests,
