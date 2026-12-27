@@ -1,6 +1,6 @@
 # Phase 19.3 — Historical vault integrity and reproducibility
 
-**Status:** draft for independent review. The verified baseline is `origin/main` at `d2370cfba8cdd712e84249f7808bd613d61142d3`. Its first-parent history includes the merges of PR #110 (`a4207ad`), PR #111 (`28f65e8`) and PR #112 (`d2370cf`). The reviewed storage decisions, predecessors and independent findings are linked below. [Architecture](PHASE19_ARCHITECTURE.md) · [Storage decision](PHASE19_STORAGE_DECISION.md) · [19.1](PHASE19_1_ACCEPTANCE.md) · [19.2](PHASE19_2_ACCEPTANCE.md) · [Audit 4.0H-A](AUDIT4_HA_ACCEPTANCE.md) · [H-B](AUDIT4_HB_ACCEPTANCE.md) · [H-C](AUDIT4_HC_ACCEPTANCE.md) · [H-D](AUDIT4_HD_ACCEPTANCE.md)
+**Draft for independent review.** The verified baseline is `origin/main` at `d2370cfba8cdd712e84249f7808bd613d61142d3`. Its first-parent history includes the merges of PR #110 (`a4207ad`), PR #111 (`28f65e8`) and PR #112 (`d2370cf`). [Architecture](PHASE19_ARCHITECTURE.md) · [Storage decision](PHASE19_STORAGE_DECISION.md) · [19.1](PHASE19_1_ACCEPTANCE.md) · [19.2](PHASE19_2_ACCEPTANCE.md) · [Audit 4.0H-A](AUDIT4_HA_ACCEPTANCE.md) · [H-B](AUDIT4_HB_ACCEPTANCE.md) · [H-C](AUDIT4_HC_ACCEPTANCE.md) · [H-D](AUDIT4_HD_ACCEPTANCE.md)
 
 ## Implementation crosswalk
 
@@ -65,6 +65,8 @@ The admission key is the opaque dataset ID. The capture uniqueness key is `(mark
 
 Keep a maximum of 256 bodies, 256 requirements, 256 manifests and 16 abandoned stages. Each metadata artifact is at most 4 KiB. Each body and each stage is bounded by 16 MiB. At most 784 recognized names are scanned, plus the excess entry used to reject an over-capacity root. Lock acquisition is capped at 30 seconds. Verification work is bounded by the stored byte and model limits, with one dataset retained at a time during scans. Actual I/O time depends on the filesystem. Admission stops at capacity and preserves committed files, results and older sources. There is no automatic age-based eviction, cleanup of abandoned stages, archive/restore feature or delete API.
 
+With one generated 5,000-observation dataset (1,939,601 bytes) from `phase165d_fixtures.bounded_dataset(4999)` and other local regressions active, the median of three candidate reads was 3.425 seconds and the one-entry summary scan median was 3.373 seconds. The catalog uses one locked pass over the bodies and their required manifests.
+
 ## Process death and independent stores
 
 The focused tests kill a real local process at each boundary, then use a separate interpreter to read or upgrade the same vault. Offline file mutation and fresh-process reads exercise missing and unsupported schema states, unknown entries and content corruption. Filesystem tests also cover inode and directory substitution, duplicate keys, race-free no-clobber publication, concurrent readership, two writers, POSIX links and file type/mode, stage and dataset limits, and failed fsync and unlink.
@@ -104,7 +106,20 @@ The standard, asset-aware, native and Replay probes ran against separate frozen 
 
 [Controlled PAPER probe](../backend/tests/phase187_paper_compatibility.py) · [Native probe](PHASE18_2G_FINAL_HARDENING_ACCEPTANCE.md#native-btcethsol-compatibility) · [Historical Replay parity](../backend/tests/phase166a_parity.py)
 
-The frozen Phase 16 import, storage, Replay and catalog run passed 193 tests with one Starlette deprecation warning. Candidate regression totals are recorded below after completion.
+The frozen Phase 16 import, storage, Replay and catalog run passed 193 tests with one Starlette deprecation warning. Verification used Python 3.12.14, SQLite 3.53.1, pytest 9.1.1, Node 24.22.3, Chromium 156.0.8078.79 and Playwright 1.66.1 on the local Cloud Linux workspace.
+
+| Check | Result |
+| --- | --- |
+| Phase 19.3 and Phase 16.6C.2 loopback integration | 83 passed, including 74 manifest and vault cases. Zero failures or skips and one Starlette TestClient/httpx deprecation. |
+| Frontend build and tests | Dependency install, TypeScript check, 969 unit tests and Vite build passed. npm reported the esbuild install-script notice. The build emitted the existing dependency directive and bundle size warnings. |
+| Chromium Historical Replay | 17 workflows passed at 390, 768, 1024, 1440 and 1920 px, including keyboard refresh, accessible integrity diagnostics, local corruption rejection, recovery with the original receipt, and process restart. The deliberate server stop produced the expected socket handshake interruption. |
+| Chromium Scenario vs Historical Replay | 15 real local workflows passed, including admission and provenance, segmented comparisons, paper modeling and responsive layouts. |
+| Chromium Phase 19.1 receipt restore | Restored scenario, optimization, both comparisons, Replay and native portfolio receipts after restart. Checked 390, 768 and 1440 px and actual 200% zoom. The invalid receipt was withdrawn and fresh admission still required. |
+| Full backend | 4,359 passed in 26m 39.05s. Zero failures or skips and six warnings. The suite included Phase 16–19, Audit 4.0H-A–D, PAPER execution and authority, accounting and all three persistence domains. |
+
+Development checks caught three gaps on frozen main. It published no integrity manifest, treated canonical bodies without metadata alike, and accepted permissive stored file modes. The pre-correction candidate backend run passed 4,358 tests with six warnings and one failure. The failed loopback integration assertion expected an empty catalog after a committed body was removed. The corrected test requires the explicit missing-dataset error and checks that restoring the original bytes re-enables Replay.
+
+The full backend warnings were the Starlette TestClient/httpx deprecation, the scikit-learn logistic regression `C` deprecation, one Pydantic serialization warning in the tampered portfolio selection fixture, and three Pydantic instance `model_fields` deprecations in the advisory contract tests. Python compilation and `git diff --check` passed.
 
 From `backend/`, use the project environment with the test, Redis, ML and Yahoo extras:
 
@@ -117,10 +132,11 @@ PYTHONPATH=.:tests python tests/phase187_paper_compatibility.py asset
 PYTHONPATH=.:tests python tests/phase166a_parity.py --output /path/to/replay-parity.json
 ```
 
-From `frontend/`, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build`. From the repository root, use a Python environment with Playwright installed and a private output root outside the checkout:
+From `frontend/`, run `npm ci`, `npm run typecheck`, `npm test` and `npm run build`. Run the browser scripts from the repository root in an environment with Playwright installed. Set `PYTHON` to the backend interpreter and `OUT` to a private output root outside the checkout.
 
 ```sh
 python frontend/tests/browser-phase1641.py --python "$PYTHON" --output "$OUT/replay"
+python frontend/tests/browser-phase165c2.py --python "$PYTHON" --output "$OUT/comparison"
 python frontend/tests/browser-phase182.py --receipts --python "$PYTHON" --output "$OUT/receipts"
 ```
 
