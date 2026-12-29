@@ -73,13 +73,18 @@ def test_recovered_catalog_cannot_open_remote_metadata_transport(private):
     result = cli(settings, "restore", source, parent)
     assert result.returncode == 0, result.stdout + result.stderr
     staged = parent / f"restore-{seal.manifest.backup_id}"
-    review = settings.model_copy(update={"recovery_restore_root": str(staged)})
+    review = settings.model_copy(update={"recovery_restore_root": str(staged), "market_universe_enabled": True})
     # The subprocess exits with 90 if any SDK transport is constructed.
     before = checksums(staged)
     with serve(review, private / "review.log", crash_during_review_cleanup=True) as http:
         catalog = http.get("/api/v1/research-markets")
         assert catalog.status_code == 503
         assert catalog.json() == {"detail": "Research market catalog unavailable in recovery review"}
+        for path in ("namespaces", "markets", "metadata?instrument_name=BTC"):
+            scoped = http.get(f"/api/v1/market-universe/{path}")
+            assert scoped.is_success and scoped.headers["Cache-Control"] == "no-store"
+            assert scoped.json()["status"] == "UNAVAILABLE" and scoped.json()["error"] == "DISABLED"
+            assert scoped.json()["generation"] is None
         assert http.get("/api/v1/health").json()["recovery_read_only"] is True
         assert http.post("/api/v1/risk/kill").json()["kill_switch_active"]
     with backup.lease(staged), backup.lease(staged / "research"):

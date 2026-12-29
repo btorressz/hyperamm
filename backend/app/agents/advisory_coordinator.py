@@ -150,7 +150,7 @@ class AdvisoryCoordinator:
             raise AdvisoryUnavailable("CATALOG_UNAVAILABLE", 503, "Current discovery metadata is unavailable.")
         if catalog.catalog_fingerprint != request.catalog_fingerprint or catalog.availability != "AVAILABLE":
             raise AdvisoryUnavailable("CATALOG_STALE", 409, "Refresh discovery and select the market again.")
-        generation = self._discovery.paper_generation(request.catalog_fingerprint)
+        generation = self._discovery.paper_generation(request.catalog_fingerprint, identity)
         if generation is None:
             raise AdvisoryUnavailable("CATALOG_STALE", 409, "The discovery generation was retired.")
         deadline, active = generation

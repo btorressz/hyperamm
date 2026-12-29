@@ -41,9 +41,24 @@ from app.market_data.market_summaries import MarketSummaryRequest, MarketSummary
 from app.market_data.market_universe_discovery import (
     DiscoveryFailure, MarketUniverseResponse, RATE_LIMIT_BACKOFF, RESPONSE_VERSION,
 )
+from app.market_data.market_universe_scopes import (
+    DEFAULT_PAGE_SIZE, MAX_CURSOR_LENGTH, MAX_PAGE_SIZE, DexName, GenerationId, InstrumentName,
+    NamespaceInventoryPage, ScopedMarketLookup, ScopedMarketPage,
+)
 from app.simulation.market_profiles import GeneralizedPrecisionError
 
 router = APIRouter(tags=["market-universe"])
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+@router.head("/market-universe", include_in_schema=False)
+@router.head("/market-universe/namespaces", include_in_schema=False)
+@router.head("/market-universe/markets", include_in_schema=False)
+@router.head("/market-universe/metadata", include_in_schema=False)
+@router.head("/market-universe/risk-evidence", include_in_schema=False)
+async def discovery_head():
+    # Keep HEAD from running a provider acquisition through the GET fallback.
+    return Response(status_code=405, headers=NO_STORE | {"Allow": "GET"})
 
 
 @router.get("/market-universe", response_model=MarketUniverseResponse,
@@ -67,9 +82,88 @@ async def market_universe(request: Request, response: Response):
     return result
 
 
+async def _until_disconnect(request: Request, operation, disconnected_detail: str):
+    async def disconnected():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    work = asyncio.create_task(operation)
+    monitor = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait((work, monitor), return_when=asyncio.FIRST_COMPLETED)
+        if work in done:
+            return work.result()
+        raise HTTPException(499, disconnected_detail, headers=NO_STORE)
+    finally:
+        for task in (work, monitor):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(work, monitor, return_exceptions=True)
+
+
+class ScopedSelection(Evidence):
+    network: Network | None = None
+    expected_generation_id: GenerationId | None = None
+
+
+PageSize = Annotated[int, Field(ge=1, le=MAX_PAGE_SIZE)]
+Continuation = Annotated[str, Field(min_length=1, max_length=MAX_CURSOR_LENGTH)]
+
+
+class NamespaceSelection(ScopedSelection):
+    page_size: PageSize = DEFAULT_PAGE_SIZE
+    cursor: Continuation | None = None
+
+
+class MarketScopeSelection(ScopedSelection):
+    dex: DexName = ""
+    inventory_generation_id: GenerationId | None = None
+
+
+class MarketPageSelection(MarketScopeSelection):
+    page_size: PageSize = DEFAULT_PAGE_SIZE
+    cursor: Continuation | None = None
+
+
+class MarketMetadataSelection(MarketScopeSelection):
+    instrument_name: InstrumentName
+
+
+@router.get("/market-universe/namespaces", response_model=NamespaceInventoryPage)
+async def namespace_inventory(selection: Annotated[NamespaceSelection, Query()], request: Request, response: Response):
+    source = request.app.state.market_universe_discovery
+    response.headers.update(NO_STORE)
+    return await _until_disconnect(request, source.namespace_inventory(
+        network=selection.network or source.network, page_size=selection.page_size, cursor=selection.cursor,
+        expected_generation_id=selection.expected_generation_id,
+    ), "Namespace inventory request disconnected")
+
+
+@router.get("/market-universe/markets", response_model=ScopedMarketPage)
+async def scoped_market_page(selection: Annotated[MarketPageSelection, Query()], request: Request, response: Response):
+    source = request.app.state.market_universe_discovery
+    response.headers.update(NO_STORE)
+    return await _until_disconnect(request, source.market_page(
+        network=selection.network or source.network, dex=selection.dex,
+        inventory_generation_id=selection.inventory_generation_id, page_size=selection.page_size, cursor=selection.cursor,
+        expected_generation_id=selection.expected_generation_id,
+    ), "Market page request disconnected")
+
+
+@router.get("/market-universe/metadata", response_model=ScopedMarketLookup)
+async def scoped_market_metadata(selection: Annotated[MarketMetadataSelection, Query()], request: Request, response: Response):
+    source = request.app.state.market_universe_discovery
+    response.headers.update(NO_STORE)
+    return await _until_disconnect(request, source.market_metadata(
+        network=selection.network or source.network, dex=selection.dex,
+        inventory_generation_id=selection.inventory_generation_id, instrument_name=selection.instrument_name,
+        expected_generation_id=selection.expected_generation_id,
+    ), "Market metadata request disconnected")
+
+
 @router.post("/market-universe/market-summaries", response_model=MarketSummaryResponse)
 async def market_summaries(body: MarketSummaryRequest, request: Request, response: Response):
-    headers = {"Cache-Control": "no-store"}
+    headers = NO_STORE
     response.headers.update(headers)
 
     async def collect():
@@ -90,22 +184,7 @@ async def market_summaries(body: MarketSummaryRequest, request: Request, respons
                 raise
             raise HTTPException(409, "Discovery generation changed or expired", headers=headers) from None
 
-    async def disconnected():
-        while (await request.receive())["type"] != "http.disconnect":
-            pass
-
-    work = asyncio.create_task(collect())
-    monitor = asyncio.create_task(disconnected())
-    try:
-        done, _ = await asyncio.wait((work, monitor), return_when=asyncio.FIRST_COMPLETED)
-        if work in done:
-            return work.result()
-        raise HTTPException(499, "Market summary request disconnected", headers=headers)
-    finally:
-        for task in (work, monitor):
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(work, monitor, return_exceptions=True)
+    return await _until_disconnect(request, collect(), "Market summary request disconnected")
 
 
 class FinancialEvidenceSelection(SourceEvidence):
@@ -147,7 +226,7 @@ async def financial_evidence(selection: Annotated[FinancialEvidenceSelection, Qu
     catalog = await discovery.catalog()
     if identity.network != catalog.network or selection.catalog_fingerprint != catalog.catalog_fingerprint:
         raise HTTPException(409, "Discovery generation changed", headers=headers)
-    generation = discovery.paper_generation(selection.catalog_fingerprint)
+    generation = discovery.paper_generation(selection.catalog_fingerprint, identity)
     if (catalog.availability != "AVAILABLE" or catalog.catalog is None
             or generation is None or catalog.evaluated_at >= generation[0]):
         raise HTTPException(409, "Discovery generation expired", headers=headers)
@@ -226,7 +305,7 @@ async def _paper_catalog(request: Request, identity):
                  and (catalog.catalog is None or catalog.catalog.contract_version == CONTRACT_VERSION))
     if not supported:
         return source, catalog, None, None, False
-    generation = (source.paper_generation(catalog.catalog_fingerprint)
+    generation = (source.paper_generation(catalog.catalog_fingerprint, identity)
                   if catalog.availability == "AVAILABLE" and catalog.catalog_fingerprint is not None else None)
     records = catalog.catalog.records if catalog.catalog is not None else ()
     metadata = next((record for record in records if record.identity == identity), None)
