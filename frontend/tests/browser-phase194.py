@@ -265,6 +265,12 @@ def main(args):
                 selector.select_option("BTC-gap-fixture")
                 expect(replay.get_by_text("Legacy dataset validated", exact=True).first).to_be_visible()
                 expect(replay.get_by_role("button", name="Run Historical PAPER Replay")).to_have_count(0)
+                page.goto(origin + "/#/markets")
+                expect(page.get_by_role("link", name="Review recovered storage in Settings")).to_be_visible()
+                expect(page.get_by_role("combobox", name="Namespace")).to_have_count(0)
+                discovery = page.request.get(origin + "/api/v1/market-universe/namespaces")
+                assert discovery.ok and discovery.json()["error"] == "DISABLED"
+                passed("Recovery review keeps Market Explorer and scoped provider reads disabled")
                 page.goto(origin + "/#/risk")
                 expect(page.get_by_role("button", name="Resume", exact=True)).to_have_count(0)
                 page.get_by_role("button", name="Immediately activate manual kill switch").click()

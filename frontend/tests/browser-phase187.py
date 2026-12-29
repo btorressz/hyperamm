@@ -67,6 +67,7 @@ async def acceptance(page, report, choose_mode, capture, passed):
     await choose_mode("Institutional")
     await open_route("markets")
     markets = content.get_by_role("region", name="Discovered markets")
+    await markets.get_by_role("combobox", name="Namespace").select_option("research")
     await expect(markets.get_by_role("article").filter(has=page.get_by_role("heading", name="xyz:UNKNOWN", exact=True))
                  .get_by_text("0.0000012", exact=True)).to_be_visible()
     await expect(markets.get_by_role("article").filter(has=page.get_by_role("heading", name="missing:GOLD", exact=True))
@@ -283,6 +284,7 @@ async def acceptance(page, report, choose_mode, capture, passed):
     await expect(content.get_by_text("Connecting to HyperAMM…", exact=True)).to_be_visible()
     await expect(content.get_by_text("Risk Management", exact=True)).to_have_count(0)
     await open_route("markets")
+    await markets.get_by_role("combobox", name="Namespace").select_option("research")
     await expect(markets.get_by_role("heading", name="xyz:GOLD", exact=True)).to_be_visible()
     terminal_blocked = False
     await open_route("risk")
@@ -296,6 +298,7 @@ async def acceptance(page, report, choose_mode, capture, passed):
 async def audit4_hd_details(page, report, choose_mode, capture, passed):
     await choose_mode("Pro")
     markets = page.get_by_role("region", name="Discovered markets")
+    await markets.get_by_role("combobox", name="Namespace").select_option("research")
     search = markets.get_by_role("searchbox", name="Market or DEX")
     details = markets.get_by_role("region", name="Selected market details")
     summary_url = "**/market-universe/market-summaries"

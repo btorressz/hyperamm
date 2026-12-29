@@ -1,4 +1,7 @@
-import type { MarketUniverseIdentity, MarketUniverseResponse } from '../types/marketUniverse';
+import type {
+  DiscoveryPageRequest, MarketNamespace, MarketUniverseIdentity, MarketUniverseMetadata, MarketUniverseNetwork, MarketUniverseResponse,
+  ScopedMarketPage, ScopedMarketPageRequest, ScopedMarketRecord,
+} from '../types/marketUniverse';
 
 export const marketUniverseByteLimit = 5_000_000;
 const maxRecords = 4096;
@@ -11,8 +14,10 @@ const errors: readonly string[] = [
 const availability: readonly string[] = ['AVAILABLE', 'PARTIAL', 'STALE', 'UNAVAILABLE', 'DISABLED'];
 const limitations = ['METADATA_ONLY', 'NO_PAPER_RESEARCH', 'NO_EXECUTION'];
 
+const object = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x);
 const versioned = (x: unknown): x is Record<string, unknown> =>
-  typeof x === 'object' && x !== null && 'contract_version' in x && x.contract_version === 'phase180b-v2';
+  object(x) && x.contract_version === 'phase180b-v2';
 const readOnly = (x: Record<string, unknown>) => x.read_only === true && x.authority === 'NONE';
 const hasNoTradeAuthority = (x: Record<string, unknown>) =>
   readOnly(x) && x.paper_research_eligible === false && x.execution_eligible === false;
@@ -45,6 +50,19 @@ export function checkedMarketUniverseIdentity(value: unknown, network: MarketUni
   if (value.instrument_type === 'CORE_PERP' ? value.dex !== '' :
       value.instrument_type !== 'HIP3_PERP' || !namespacePart(value.dex, 32)) malformed();
   return value as unknown as MarketUniverseIdentity;
+}
+
+function checkedOfficialMarketMetadata(value: unknown, network: MarketUniverseNetwork): MarketUniverseMetadata {
+  if (!versioned(value)) malformed();
+  const identity = checkedMarketUniverseIdentity(value.identity, network);
+  const { dex, instrument_name } = identity;
+  const core = identity.instrument_type === 'CORE_PERP';
+  if (value.source_coin !== (core ? instrument_name : `${dex}:${instrument_name}`) ||
+      value.metadata_source !== (core ? 'OFFICIAL_SDK_CORE_META' : 'OFFICIAL_SDK_HIP3_META') ||
+      (value.metadata_status !== 'EXCHANGE_VERIFIED' && value.metadata_status !== 'STALE') ||
+      typeof value.listed !== 'boolean' || !integer(value.sz_decimals, 0, 6) ||
+      !integer(value.universe_index, 0, 9999)) malformed();
+  return value as unknown as MarketUniverseMetadata;
 }
 
 function checkResult(value: unknown, allowedToSkip: boolean): asserts value is Record<string, unknown> {
@@ -104,17 +122,13 @@ export function checkedMarketUniverse(value: unknown): MarketUniverseResponse {
 
   const indices = new Map<string, Set<number>>();
   let previousKey = '';
-  for (const [position, metadata] of value.catalog.records.entries()) {
-    if (!versioned(metadata)) malformed();
-    const identity = checkedMarketUniverseIdentity(metadata.identity, value.network);
+  for (const [position, row] of value.catalog.records.entries()) {
+    const metadata = checkedOfficialMarketMetadata(row, value.network);
+    const { identity } = metadata;
     const key = marketUniverseKey(identity);
-    const core = identity.instrument_type === 'CORE_PERP';
-    const { dex, instrument_name } = identity;
-    if (key <= previousKey || metadata.source_coin !== (core ? instrument_name : `${dex}:${instrument_name}`) ||
-        metadata.metadata_source !== (core ? 'OFFICIAL_SDK_CORE_META' : 'OFFICIAL_SDK_HIP3_META') ||
-        metadata.metadata_status !== (value.availability === 'AVAILABLE' ? 'EXCHANGE_VERIFIED' : 'STALE') ||
-        typeof metadata.listed !== 'boolean' || !integer(metadata.sz_decimals, 0, 6) ||
-        !integer(metadata.universe_index, 0, 9999)) malformed();
+    const { dex } = identity;
+    if (key <= previousKey ||
+        metadata.metadata_status !== (value.availability === 'AVAILABLE' ? 'EXCHANGE_VERIFIED' : 'STALE')) malformed();
     previousKey = key;
 
     const dexIndices = indices.get(dex) ?? new Set<number>();
@@ -139,6 +153,84 @@ export function checkedMarketUniverse(value: unknown): MarketUniverseResponse {
     for (let index = 0; index < dexIndices.size; index++) if (!dexIndices.has(index)) malformed();
   }
   return value as unknown as MarketUniverseResponse;
+}
+
+export const scopedMarketPageByteLimit = 1_048_576;
+const scopedVersion = 'phase2001-v1';
+const scopedStatuses: readonly string[] = ['AVAILABLE', 'PARTIAL', 'UNAVAILABLE', 'RESTART_REQUIRED'];
+const generationId = (x: unknown) => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x);
+const evidenceCode = (x: unknown) => typeof x === 'string' && /^[A-Z][A-Z0-9_]{0,47}$/.test(x);
+const count = (x: unknown): x is number => integer(x, 0, 8192);
+const cursorToken = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 512 && !/[^A-Za-z0-9_-]/.test(x);
+const tradingStates: readonly string[] = ['UNKNOWN', 'DELISTED', 'HALTED', 'PAUSED'];
+type PageScope = Omit<ScopedMarketPageRequest, 'dex'> & { dex?: string };
+
+function checkedScopedPage(value: unknown, expected: PageScope): ScopedMarketPage<unknown> {
+  if (!object(value) || value.schema_version !== scopedVersion || !hasNoTradeAuthority(value) ||
+      (value.network !== 'MAINNET' && value.network !== 'TESTNET') ||
+      (expected.network !== undefined && value.network !== expected.network) ||
+      typeof value.status !== 'string' || !scopedStatuses.includes(value.status) ||
+      !Array.isArray(value.records) || value.records.length > expected.pageSize ||
+      (value.next_cursor !== null && (!cursorToken(value.next_cursor) || value.records.length !== expected.pageSize)) ||
+      !count(value.qualified_count) ||
+      (value.total_count !== null && (!count(value.total_count) || value.total_count < value.records.length ||
+        value.total_count < value.qualified_count)) ||
+      typeof value.page_complete !== 'boolean' || (value.error !== null && !evidenceCode(value.error))) malformed();
+  const { generation } = value;
+  if (generation === null) {
+    if (value.status === 'AVAILABLE' || value.records.length > 0 || value.next_cursor !== null) malformed();
+  } else {
+    if (!object(generation) || generation.schema_version !== scopedVersion || generation.network !== value.network ||
+        !generationId(generation.generation_id) || typeof generation.inventory_complete !== 'boolean' ||
+        typeof generation.records_complete !== 'boolean' ||
+        (generation.records_complete !== (value.total_count !== null)) ||
+        (generation.inventory_generation_id !== null && !generationId(generation.inventory_generation_id)) ||
+        (expected.expectedGenerationId && generation.generation_id !== expected.expectedGenerationId)) malformed();
+    if (marketUniverseTimestamp(generation.expires_at) <= marketUniverseTimestamp(generation.created_at)) malformed();
+    if (expected.dex === undefined) {
+      if (generation.scope !== 'NAMESPACE_INVENTORY' || generation.dex !== null ||
+          generation.inventory_generation_id !== generation.generation_id ||
+          generation.namespace_metadata_complete !== null) malformed();
+    } else if (generation.scope !== 'NAMESPACE_METADATA' || generation.dex !== expected.dex ||
+        typeof generation.namespace_metadata_complete !== 'boolean' ||
+        (expected.inventoryGenerationId && generation.inventory_generation_id !== expected.inventoryGenerationId)) malformed();
+  }
+  if ((value.status === 'UNAVAILABLE' || value.status === 'RESTART_REQUIRED') &&
+      (value.records.length > 0 || value.next_cursor !== null || value.page_complete)) malformed();
+  return value as unknown as ScopedMarketPage<unknown>;
+}
+
+export function checkedMarketNamespacePage(value: unknown, expected: DiscoveryPageRequest):
+  ScopedMarketPage<MarketNamespace> {
+  const page = checkedScopedPage(value, expected);
+  let previousDex: string | undefined;
+  for (const row of page.records) {
+    if (!object(row) || (row.dex !== '' && !namespacePart(row.dex, 32)) ||
+        !count(row.provider_index) || (row.dex === '' ? row.provider_index !== 0 : row.provider_index === 0) ||
+        row.instrument_type !== (row.dex ? 'HIP3_PERP' : 'CORE_PERP') ||
+        (row.status !== 'AWAITING_QUALIFICATION' && row.status !== 'CONFLICT') ||
+        (previousDex !== undefined && row.dex <= previousDex)) malformed();
+    previousDex = row.dex;
+  }
+  return page as ScopedMarketPage<MarketNamespace>;
+}
+
+export function checkedScopedMarketPage(value: unknown, expected: ScopedMarketPageRequest): ScopedMarketPage<ScopedMarketRecord> {
+  const page = checkedScopedPage(value, expected);
+  let previousKey = '';
+  const indices = new Set<number>();
+  for (const row of page.records) {
+    if (!object(row) || !digest(row.metadata_fingerprint) ||
+        typeof row.trading_state !== 'string' || !tradingStates.includes(row.trading_state) ||
+        !Array.isArray(row.changes) || row.changes.length > 16 || !row.changes.every(evidenceCode)) malformed();
+    const metadata = checkedOfficialMarketMetadata(row.metadata, page.network);
+    marketUniverseTimestamp(metadata.observed_at);
+    const key = marketUniverseKey(metadata.identity);
+    if (metadata.identity.dex !== expected.dex || key <= previousKey || indices.has(metadata.universe_index)) malformed();
+    previousKey = key;
+    indices.add(metadata.universe_index);
+  }
+  return page as ScopedMarketPage<ScopedMarketRecord>;
 }
 
 export function marketUniverseHttpStatus(value: MarketUniverseResponse): number {
