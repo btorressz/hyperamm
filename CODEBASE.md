@@ -1,5 +1,7 @@
 # HyperAMM — Codebase & Repository Guide
 
+Phase 20.0 and 20.1 reuse `MarketUniverseDiscovery` for both authoritative research catalogs and read-only namespace browsing. `market_universe_scopes.py` defines versioned page and generation evidence. The existing API router exposes `GET /market-universe/namespaces`, `/market-universe/markets` and `/market-universe/metadata` under `/api/v1`. Market Explorer binds continuation requests to retained snapshots. The lifespan owns transport, budget and shutdown for both discovery paths. [Phase 20 architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md)
+
 Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /api/v1/recovery/status`. Backup holds the original directory leases in research, venue, historical order. Immutable readers share the existing schema, event-chain and historical-vault validators. Phase 19.5 checks overlapping roots before opening active stores. Read-only review can reopen staged evidence after an original volume is lost. The health API reports review mode independently of the storage scan, and the terminal uses it to present restored evidence and emergency Kill. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md)
 
 ## Phase 19.1 implementation map
@@ -32,7 +34,7 @@ Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /ap
 | Domain | Implemented capability | Strict limitation |
 | --- | --- | --- |
 | Operational AMM | One operational market; virtual constant-product or concentrated quotes, six supervisory agents, RiskFirewall, FinalQuoteAuthorization, OrderManager and local PAPER | Qualified Mainnet data and synthetic DEMO are **not** qualified same-network signed TESTNET evidence. Signed TESTNET is blocked; no Mainnet or HIP-3 signed execution is certified. |
-| Market Explorer | Read-only, network/DEX-qualified Hyperliquid Core and HIP-3 perpetual discovery, selected mark, hourly funding, previous-day reference, volume and OI | Up to 64 namespaces, 4,096 catalog records and 13 selected/visible summary keys. Listing is not execution eligibility; not every published perpetual is guaranteed current or available. |
+| Market Explorer | Read-only server pages for Hyperliquid Core and HIP-3 metadata. Research catalog offers selected mark, hourly funding, previous-day reference, volume and OI. | Authoritative research catalog covers up to 64 namespaces, 4,096 records and 13 selected or visible summary keys. Scoped pages confer only discovery evidence. |
 | Generalized and asset-aware PAPER | One eligible qualified Core/HIP-3 instrument per run; synthetic hypothetical scenarios; existing two AMMs, simulation worker, optional collateral/margin study and policy constraints | No automatic observed mark insertion, actual venue fills, same-DEX capital pooling, or universal all-perp executable AMM. |
 | Native observation and portfolio research | Independent read-only BTC/ETH/SOL public SDK streams; Phase 17 isolated shared-capital BTC/ETH/SOL PAPER portfolio and stress | Not universal HIP-3 live observation or real multi-market portfolio execution. |
 | Observational agents | Three additional read-only research agents: Market Eligibility, Funding/Basis, Quote Economics | Distinct from six supervisory agents; none can authorize orders, override risk or permit unsupported PAPER. |

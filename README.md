@@ -5,9 +5,11 @@
 
 > **Open source · active development · local/single-operator architecture.** This repository is an engineering and research project, **not** a production-ready trading service, investment product, custody system or verified profitable strategy. PAPER/DEMO is the default. Signed TESTNET is blocked after Audit 4.0H-B. No mainnet trading, withdrawal, transfer or bridging path is implemented.
 
-## Current project status — Phase 19 recovery review
+## Current project status — Phase 20.0 and 20.1 discovery
 
-The merged Phase 19 implementation preserves completed research receipts, unsigned venue uncertainty and original historical dataset bytes in three independent private stores. The local maintenance CLI produces verified backups and separate read-only review copies. The Phase 19.5 draft records independent acceptance and the remaining rollout gates. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Recovery runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
+Market Explorer browses official Hyperliquid Core and HIP-3 namespaces through bounded server pages. Choose a namespace to load its metadata on demand. The research catalog remains available for qualified single-market PAPER and selected public observations. [Phase 20 architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Phase 20.0 and 20.1 acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
+
+The merged Phase 19 implementation preserves completed research receipts, unsigned venue uncertainty and original historical dataset bytes in three independent private stores. The local maintenance CLI produces verified backups and separate read-only review copies. PR #115 records recovery acceptance and the remaining rollout gates. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Recovery runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 
 Phase 18.7F records **PASS** for bounded loopback DEMO/PAPER research. The candidate verifies the 13-route terminal, both AMMs, nine agents, native portfolio, Core/HIP-3 Explorer and the separately labeled public observations. Signed TESTNET, wider browser/platform coverage and durable recovery have individual gates. [Final acceptance](docs/PHASE18_7_FINAL_ACCEPTANCE.md) · [Release runbook](docs/PHASE18_RELEASE_RUNBOOK.md)
 
@@ -25,7 +27,7 @@ Phase 18.7F records **PASS** for bounded loopback DEMO/PAPER research. The candi
 | Phase 17.6 | Native portfolio final financial, security and terminal acceptance | [Phase 17.6 evidence](docs/PHASE176_FINAL_ACCEPTANCE.md) |
 | Phases 18.0–18.7 | Mainnet Core/HIP-3 discovery and Explorer, Generalized and asset-aware PAPER, three observational advisory agents, source-constrained risk and three presentation modes | [Phase 18.7F release gates](docs/PHASE18_7_FINAL_ACCEPTANCE.md#f6--readiness-matrix-and-rollout-decision) |
 
-Native portfolio research and the independent native stream cover BTC, ETH and SOL. Explorer and qualified single-market PAPER can use supported Core and HIP-3 catalog identities. Full Testnet discovery remains restricted by the 64-namespace policy. Operational feeds, public observations, synthetic PAPER inputs and the historical vault retain independent provenance and authority.
+Native portfolio research and the independent native stream cover BTC, ETH and SOL. Scoped Explorer pages support inventories beyond the 64-namespace authoritative research catalog. Provider size, scope and freshness limits determine the coverage shown on each page. Operational feeds, public observations, synthetic PAPER inputs and the historical vault retain independent provenance and authority.
 
 Details and actual milestone tests: [CHANGELOG.md](CHANGELOG.md), [CODEBASE.md](CODEBASE.md), [Audit 1.0](AUDIT_REPORT_1.0.md), [Audit 2.0](AUDIT_REPORT_2.0.md), and the [Phase 15.5B](docs/PHASE155B_ACCEPTANCE.md) / [Phase 16.4](docs/PHASE164_ACCEPTANCE.md) acceptance documents.
 
@@ -176,6 +178,7 @@ All HTTP paths below use the `/api/v1` prefix and assume a trusted **local** ope
 | Vault & terminal | `GET /vault`, `GET /accounting/pnl`, `GET /accounting/ledger`, `GET /terminal/history`, `GET /terminal/events` |
 | Simulation & research | `GET /simulation/scenarios`, `POST /simulation/run`, `POST /simulation/optimize`, `GET /research-markets`, `GET /research-vault/presets`, `POST /research-vault/compare`, `POST /research-market-comparison/compare` |
 | Native market observations | `GET /live-markets/overview`, `GET /live-markets/{market}/snapshot`, `GET /live-markets/{market}/stream-status`, `GET /live-markets/{market}/history`, `GET /live-markets/{market}/references` |
+| Perpetual discovery | `GET /market-universe/namespaces`, `GET /market-universe/markets`, `GET /market-universe/metadata` |
 | Historical replay / comparison | `GET /historical-replay/datasets`, `GET /historical-replay/dataset-summaries`, `GET /historical-replay/provenance?dataset_id=...`, `POST /historical-replay/run`, `POST /research-comparison/scenario-historical` |
 
 Operational terminal WebSocket: `/ws/terminal`. The historical replay APIs execute isolated PAPER research; they are **not** exchange order or browser dataset-upload endpoints. See local `/docs` for the authoritative route schemas.
