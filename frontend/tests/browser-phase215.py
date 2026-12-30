@@ -157,7 +157,7 @@ async def acceptance(page, report, choose_mode, capture, passed):
     await expect(summary.get_by_text("Concentrated Liquidity", exact=True)).to_be_visible(timeout=30_000)
     await summary.get_by_label("Equity view").select_option("__reporting__")
     await summary.get_by_text("Inspect chart observations", exact=True).click()
-    table = summary.get_by_role("table").filter(has=page.get_by_role("columnheader", name="Modeled equity"))
+    table = summary.get_by_role("region", name="Chart observation data").get_by_role("table")
     await expect(table.get_by_role("row").nth(2)).to_contain_text("Unavailable")
     await expect(table.get_by_role("row").nth(12)).not_to_contain_text("Unavailable")
     closing = (await table.get_by_role("row").nth(12).get_by_role("cell").last.inner_text()).split()[0]
@@ -184,7 +184,7 @@ async def acceptance(page, report, choose_mode, capture, passed):
     await expect(timeline.get_by_text("Closing portfolio assessment", exact=True)).to_have_count(2)
     await timeline.get_by_label("Equity view").select_option("__reporting__")
     await timeline.get_by_text("Inspect chart observations", exact=True).click()
-    table = timeline.get_by_role("table").filter(has=page.get_by_role("columnheader", name="Stress equity"))
+    table = timeline.get_by_role("region", name="Chart observation data").get_by_role("table")
     await expect(table.get_by_role("row").nth(2)).to_contain_text("Unavailable")
     await expect(table.get_by_role("row").nth(12)).not_to_contain_text("Unavailable")
     closing = await table.get_by_role("row").nth(12).get_by_role("cell").all_text_contents()

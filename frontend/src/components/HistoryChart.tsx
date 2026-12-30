@@ -347,6 +347,7 @@ export function HistoryChart({
         {points.length>200&&<p className="muted">Table shows the first 200 of {points.length} observations. The chart retains all supplied frame identities.</p>}
         <div
           className="tableWrap"
+          role="region"
           tabIndex={0}
           aria-label="Chart observation data"
         >
