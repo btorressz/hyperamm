@@ -1,9 +1,11 @@
-import type { AssetAmmResearchControls, AssetResearchClassification } from './assetAmm';
+import type { AssetAmmModel, AssetAmmResearchControls, AssetResearchClassification } from './assetAmm';
 import type { HypotheticalEconomics, ScopedPaperEvidence, ScopedPaperSelection } from './generalizedPaper';
 import type { FinancialUnit, ResearchRiskSettings } from './marketRisk';
 import type { MarketUniverseIdentity, MarketUniverseNetwork } from './marketUniverse';
+import type { PaperResearchAssumptions } from './replay';
 
 export const generalizedPortfolioVersion = 'phase21-portfolio-research-v1';
+export const generalizedPortfolioExecutionVersion = 'phase21-portfolio-execution-v1';
 type Versioned = { contract_version?: typeof generalizedPortfolioVersion };
 type QuoteUnit = Extract<FinancialUnit, { kind: 'HYPOTHETICAL_QUOTE' }>;
 type DeclaredAsset = Omit<Extract<FinancialUnit, { kind: 'EXCHANGE_ASSET' }>, 'asset_namespace'> & {
@@ -44,13 +46,20 @@ interface Partition {
   reservation_capacity?: string | null;
 }
 
+interface PortfolioAllocation {
+  partition_id: string;
+  instrument: MarketUniverseIdentity;
+  unit: PortfolioUnit;
+  amount: string;
+}
+
 export interface GeneralizedPortfolioDraft extends Versioned {
   portfolio_id: string;
   network: MarketUniverseNetwork;
   legs: GeneralizedPortfolioLeg[];
   clock: Versioned & { start_at?: string; frame_count: number; interval_seconds?: number; valuation_stride_frames?: number };
   partitions: Partition[];
-  allocations: { partition_id: string; instrument: MarketUniverseIdentity; unit: PortfolioUnit; amount: string }[];
+  allocations: PortfolioAllocation[];
   reporting?: {
     reporting_unit: PortfolioUnit;
     reporting_decimals?: number;
@@ -91,8 +100,64 @@ export interface GeneralizedPortfolioPreview {
     scenario_clock_fingerprint: string;
     risk_fingerprint: string;
   };
-  legs: { identity: MarketUniverseIdentity; source: ScopedPaperEvidence; source_fingerprint: string; valid_until: string }[];
-  accounting: unknown[];
+  legs: { identity: MarketUniverseIdentity; source: ScopedPaperEvidence; source_fingerprint: string;
+    profile_fingerprint: string; simulation_engine_version: string; valid_until: string }[];
+  accounting: { partition: Partition; allocated_capital: string; unallocated_reserve: string }[];
   financial_bindings: unknown[];
   initial_capital: unknown;
+}
+
+export interface GeneralizedPortfolioRunRequest {
+  config: GeneralizedPortfolioDraft;
+  expected: GeneralizedPortfolioPreview['binding'];
+  evaluated_at: string;
+  execution_assumptions?: PaperResearchAssumptions;
+}
+
+export const portfolioLegStatuses = {
+  COMPLETED: 'Completed',
+  COMPLETED_WITH_RESTRICTIONS: 'Completed with restrictions',
+  NO_EXECUTABLE_QUOTES: 'No executable quotes',
+} as const;
+
+interface EndingCapital {
+  equity: string;
+  reserved_quote_capital: string;
+  reserved_margin: string;
+  available_headroom: string;
+}
+
+export interface PortfolioValuation {
+  metric: 'EQUITY' | 'NET_PNL' | 'GROSS_EXPOSURE';
+  status: 'COMPLETE' | 'PARTIAL' | 'PARTITION_ONLY' | 'INCOMPARABLE' | 'UNAVAILABLE';
+  reporting_unit: PortfolioUnit | null;
+  rounded_complete_total: string | null;
+  exact_complete_total: string | null;
+  partition_values: { native: { partition_id: string; amount: string | null }; reason: string }[];
+}
+
+export interface GeneralizedPortfolioExecutionResult {
+  contract_version: typeof generalizedPortfolioExecutionVersion;
+  scope: 'HYPOTHETICAL_PORTFOLIO_PAPER';
+  authority: 'NONE';
+  execution_eligible: false;
+  read_only: true;
+  simulated: true;
+  preview: GeneralizedPortfolioPreview;
+  execution_assumptions: PaperResearchAssumptions;
+  execution: {
+    legs: { identity: MarketUniverseIdentity; amm_model: AssetAmmModel; allocation: PortfolioAllocation;
+      status: keyof typeof portfolioLegStatuses; ending: EndingCapital; simulation: {
+        scenario: string; engine_version: string; run_fingerprint: string; dataset_fingerprint: string;
+        metrics: { frame_count: number; fill_count: number };
+        vault: { mode: 'PAPER'; net_pnl_quote: string };
+      } }[];
+    frames: unknown[];
+    partitions: (EndingCapital & { partition_id: string; unit: PortfolioUnit; allocated_capital: string;
+      initial_capital: string; unallocated_reserve: string })[];
+    equity: PortfolioValuation;
+    pnl: PortfolioValuation;
+    exposure: { gross: PortfolioValuation };
+  };
+  result_fingerprint: string;
 }

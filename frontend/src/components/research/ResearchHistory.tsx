@@ -20,6 +20,9 @@ import { ResearchComparisonView } from '../simulation/ResearchComparison';
 import { ReplayPerformance } from '../replay/ReplayPerformance';
 import { ComparisonMetrics } from '../scenario-replay-comparison/ComparisonMetrics';
 import { PortfolioAnalytics } from '../portfolio/PortfolioAnalytics';
+import { GeneralizedPortfolioSummary } from '../portfolio/GeneralizedPortfolio';
+import { checkedGeneralizedPortfolioResult } from '../../utils/generalizedPortfolio';
+import type { GeneralizedPortfolioRunRequest } from '../../types/generalizedPortfolio';
 
 async function restore(job: ResearchJob, signal: AbortSignal): Promise<ReactNode> {
   const { result, request } = boundResult(job, await api.researchResult(job.job_id, signal));
@@ -55,6 +58,11 @@ async function restore(job: ResearchJob, signal: AbortSignal): Promise<ReactNode
       const terminal = checkedTerminal(result as TerminalResult, request as TerminalRequest);
       verify(terminal.evidence_fingerprint === fingerprint && terminal.config_fingerprint === r.source_fingerprint);
       return <PortfolioAnalytics result={terminal}/>;
+    }
+    case 'run_generalized_portfolio': {
+      const completed = await checkedGeneralizedPortfolioResult(result, request as GeneralizedPortfolioRunRequest);
+      verify(completed.result_fingerprint === fingerprint && completed.preview.binding.preview_fingerprint === r.source_fingerprint);
+      return <GeneralizedPortfolioSummary result={completed} receiptId={r.receipt_id}/>;
     }
     case 'run_scenario': {
       const scenario = (result.result ?? result) as SimulationResult;

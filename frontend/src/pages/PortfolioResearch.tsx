@@ -6,6 +6,7 @@ import { pageHref, workspaceHref } from "../utils/navigation";
 import { usePortfolioResearch } from "../hooks/usePortfolioResearch";
 import { allocationError, decimalDisplay } from "../utils/portfolioResearch";
 import { PortfolioConfiguration } from "../components/portfolio/PortfolioConfiguration";
+import { GeneralizedPortfolioResearch } from "../components/portfolio/GeneralizedPortfolio";
 import { PortfolioStressLab } from "../components/portfolio/PortfolioStressLab";
 import { PortfolioAnalytics } from "../components/portfolio/PortfolioAnalytics";
 import { PortfolioProvenance } from "../components/portfolio/PortfolioProvenance";
@@ -44,10 +45,11 @@ export function PortfolioResearch({ firewall }: { firewall?: string }) {
       <StatusBanner>
         HYPOTHETICAL · PAPER ONLY · Non-custodial research without operational
         trading authority. Drafts never change active strategy, orders, balances
-        or risk controls. Portfolio runs support native BTC, ETH and SOL.
-        Generalized Core and HIP-3 portfolios are available for configuration preview through the local API.
+        or risk controls. Research supports native BTC, ETH and SOL portfolios and
+        coordinated portfolios of selected Core and HIP-3 markets.
       </StatusBanner>
       <ResearchHistory />
+      <GeneralizedPortfolioResearch />
       {institutional && <Panel title="Institutional overview" className="modeOverview">
         <div className="modeOverviewGrid institutionalOverview">
           <section>

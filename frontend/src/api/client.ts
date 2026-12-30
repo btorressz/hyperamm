@@ -2,8 +2,9 @@ import type { RecoveryReport } from "../components/settings/RecoveryStatus";
 import { checkedMarketSummaries, checkedScopedObservations, checkedScopedObservationCohort,
   marketSummariesByteLimit, scopedObservationCohortSize, type MarketSummaryScope } from '../utils/marketSummaries';
 import type {PortfolioDraft,Preview,TerminalRequest,TerminalResult} from '../types/portfolioResearch';
-import type { GeneralizedPortfolioDraft } from '../types/generalizedPortfolio';
-import { checkedGeneralizedPortfolioPreview, generalizedPortfolioByteLimit } from '../utils/generalizedPortfolio';
+import type { GeneralizedPortfolioDraft, GeneralizedPortfolioRunRequest } from '../types/generalizedPortfolio';
+import { checkedGeneralizedPortfolioPreview, checkedGeneralizedPortfolioResult, generalizedPortfolioByteLimit,
+  generalizedPortfolioRequestByteLimit, generalizedPortfolioResultByteLimit } from '../utils/generalizedPortfolio';
 import type {
   MarketResearchComparisonRequest, MarketResearchComparisonResult,
   StrategyState,
@@ -386,6 +387,29 @@ export const api = {
       throw new Error(guidance[response.status] ?? 'Generalized portfolio preview is unavailable.');
     }
     return checkedGeneralizedPortfolioPreview(await readHistoricalJson(response, generalizedPortfolioByteLimit), body);
+  },
+  generalizedPortfolioRun: async (request: GeneralizedPortfolioRunRequest, signal?: AbortSignal) => {
+    const body = JSON.stringify(request);
+    if (new TextEncoder().encode(body).byteLength > generalizedPortfolioRequestByteLimit)
+      throw new Error('Bound portfolio run exceeds its request size limit.');
+    const response = await fetch(API + '/portfolio-research/generalized/run', {
+      method: 'POST', body, signal, cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      const guidance: Record<number, string> = {
+        403: 'Portfolio runs are unavailable during read-only recovery.',
+        409: 'Market evidence expired or changed. Refresh the selections and validate again.',
+        413: 'Portfolio exceeds its execution workload or evidence limit.',
+        422: 'Portfolio execution rejected. Check the scenario assumptions, allocations and financial limits.',
+        429: 'Shared research worker busy. Try again after the current job finishes.',
+        503: 'Portfolio research service is unavailable.',
+      };
+      throw new Error(guidance[response.status] ?? 'Generalized portfolio execution is unavailable.');
+    }
+    const result = await checkedGeneralizedPortfolioResult(await readHistoricalJson(response, generalizedPortfolioResultByteLimit), request);
+    const jobId = response.headers.get('X-Research-Job-Id');
+    return {result, jobId: jobId && /^[0-9a-f]{32}$/.test(jobId) ? jobId : undefined};
   },
   portfolioTerminal:(body:TerminalRequest,signal?:AbortSignal)=>portfolioRequest<TerminalResult>('terminal',body,signal),
   scenarioHistoricalComparison: async(body:ScenarioHistoricalRequest,signal?:AbortSignal):Promise<ScenarioHistoricalResponse> =>

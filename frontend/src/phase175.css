@@ -41,6 +41,21 @@
   flex-wrap: wrap;
   gap: 10px;
 }
+.generalizedPortfolio {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.generalizedPortfolio textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  background: var(--surface-raised, #0d1925);
+  color: var(--text-primary, #dbe7f5);
+  border: 1px solid var(--border-subtle, #334d67);
+  border-radius: 6px;
+  padding: 10px;
+  font-family: ui-monospace, monospace;
+}
 .portfolioWorkspace .formGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
