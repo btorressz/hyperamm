@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import type { FinancialEvidence, FinancialSourceStatus, PaperRiskResult, ResearchMarginMode, ResearchRiskModel,
+import type { PaperFinancialView, FinancialSourceStatus, PaperRiskResult, ResearchMarginMode, ResearchRiskModel,
   ResearchRiskSettings, StressAssumption, StressField } from '../../types/marketRisk';
 import { maxResearchStresses, stressFields } from '../../types/marketRisk';
 import { accountingValue } from '../../utils/researchEvidence';
@@ -56,7 +56,7 @@ function Fields({ entries }: { entries: [string, React.ReactNode][] }) {
 }
 
 export function PaperFinancialEvidence({ evidence, current, loading, error }: {
-  evidence?: FinancialEvidence; current: boolean; loading: boolean; error?: string;
+  evidence?: PaperFinancialView; current: boolean; loading: boolean; error?: string;
 }) {
   const observation = evidence?.observation;
   const collateral = observation?.collateral;
@@ -70,7 +70,8 @@ export function PaperFinancialEvidence({ evidence, current, loading, error }: {
         : `Financial metadata status is ${sourceLabels[evidence.status].toLowerCase()}.`)}</p>
     {observation && <Fields entries={[
       ['Collateral asset', collateral ? `${collateral.symbol} · token index ${collateral.index}` :
-        observation.collateral_status === 'UNSUPPORTED' ? 'Unsupported' : 'Unavailable'],
+        observation.collateral_status === 'UNSUPPORTED' ? 'Unsupported' : observation.collateral_token_index !== null
+          ? `Unresolved · provider token index ${observation.collateral_token_index}` : 'Unavailable'],
       ['Collateral token identity', collateral ? <code>{collateral.network} / {collateral.namespace} / {collateral.token_id}</code> : 'Unavailable'],
       ['Collateral source', collateral ? <>{observation.collateral_source} · <time dateTime={collateral.observed_at}>{collateral.observed_at}</time></> : sourceLabels[observation.collateral_status]],
       ['Observed margin mode', marginModeLabels[observation.margin.mode]],
@@ -99,7 +100,7 @@ export function PaperFinancialEvidence({ evidence, current, loading, error }: {
 }
 
 export function PaperRiskConfiguration({ draft, evidence, current, error, onChange }: {
-  draft: RiskDraft; evidence?: FinancialEvidence; current: boolean; error?: string; onChange: (next: RiskDraft) => void;
+  draft: RiskDraft; evidence?: PaperFinancialView; current: boolean; error?: string; onChange: (next: RiskDraft) => void;
 }) {
   const errorId = useId();
   const sourceModes = current ? evidence?.source_margin_modes ?? [] : [];

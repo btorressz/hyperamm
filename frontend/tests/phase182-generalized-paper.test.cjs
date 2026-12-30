@@ -4,7 +4,8 @@ const path = require('node:path');
 const load = name => require(path.join(process.env.TERMINAL_TEST_BUILD, name));
 const { api } = load('api/client.js');
 const { paperEvidenceBoundary } = load('types/generalizedPaper.js');
-const { checkedPaperAdmission, checkedPaperResult, paperAdmissionIsCurrent } = load('utils/generalizedPaper.js');
+const { checkedPaperAdmission, checkedPaperResult, paperAdmissionHttpStatus, paperAdmissionIsCurrent,
+  verifyScopedPaperAdmission } = load('utils/generalizedPaper.js');
 const { marketUniverseKey } = load('utils/marketUniverse.js');
 const { assetControlInput, assetMinimumNotional, assetReferenceIsValid, checkedAssetPolicyPreview } = load('utils/assetAmm.js');
 const { researchFingerprint } = load('utils/researchFingerprint.js');
@@ -158,6 +159,48 @@ test('asset defaults require a cryptographic match and use exact bounded form in
   assert.equal(assetMinimumNotional('1e-12'), '1e-12');
   assert.throws(() => assetMinimumNotional('1e-13'), /12 decimal places/);
   assert.equal(assetReferenceIsValid('1e-13'), false);
+});
+
+test('scoped admission binds the selected generation and historical evidence independently of a catalog', async () => {
+  const { draft: { policy }, dec } = await assetFixture();
+  const metadata = dec.profile.metadata;
+  const metadata_fingerprint = dec.binding.metadata_fingerprint;
+  const generation_id = 'a'.repeat(32);
+  const margin = { mode: 'UNKNOWN', reported_mode: null, only_isolated: null, table_id: null,
+    reported_max_leverage: null, tier_source: null, tiers: [] };
+  dec.scoped_evidence = {
+    schema_version: 'phase204-v1', max_age_seconds: 60, valid_until,
+    generation: { schema_version: 'phase2001-v1', generation_id, source_fingerprint: 'e'.repeat(64),
+      network: 'MAINNET', scope: 'NAMESPACE_METADATA', dex: 'xyz', observed_at,
+      created_at: observed_at, expires_at: valid_until, lifecycle: 'ACTIVE' },
+    record: { metadata, metadata_fingerprint, trading_state: 'UNKNOWN', research_payoff: 'LINEAR_HYPOTHETICAL' },
+    financial: { schema_version: 'phase183b-v1', source: 'HYPERLIQUID_INFO_META', metadata, metadata_fingerprint,
+      collateral_token_index: null, collateral: null, collateral_source: null, collateral_status: 'UNAVAILABLE',
+      margin, margin_status: 'UNAVAILABLE', issues: [], price_quote_unit: null, settlement_unit: null,
+      account_mode: 'UNKNOWN', documented_units: null, read_only: true, authority: 'NONE', execution_eligible: false },
+  };
+  const scoped_evidence_fingerprint = await researchFingerprint(dec.scoped_evidence);
+  const scoped = { ...proposal, scoped_selection: { generation_id, metadata_fingerprint },
+    scoped_scenario: { version: 'phase204-v1', capital_quote: '100000', movement_multiplier: '1', book_levels_per_side: 3,
+      funding_rate: '0' }, asset_amm_policy: { ...policy, catalog_fingerprint: null, scoped_evidence_fingerprint } };
+  const policyHash = await researchFingerprint(scoped.asset_amm_policy);
+  dec.binding = { ...dec.binding, binding_version: 'phase204-v1', catalog_fingerprint: null,
+    scoped_evidence_fingerprint, asset_policy_fingerprint: policyHash };
+  dec.profile.scoped_evidence_fingerprint = scoped_evidence_fingerprint;
+  assert.equal(checkedPaperAdmission(dec, scoped, policyHash), dec);
+  await verifyScopedPaperAdmission(dec);
+  const otherGeneration = { ...scoped, scoped_selection: { ...scoped.scoped_selection, generation_id: 'f'.repeat(32) } };
+  assert.throws(() => checkedPaperAdmission(dec, otherGeneration, policyHash), /Invalid or unsupported/);
+  dec.scoped_evidence.generation.source_fingerprint = 'b'.repeat(64);
+  await assert.rejects(verifyScopedPaperAdmission(dec), /Invalid or unsupported/);
+});
+
+test('scoped retirement, worker capacity and quote exhaustion retain their specific HTTP decisions', () => {
+  for (const [reason, check, status] of [['SCOPED_GENERATION_STALE', 'scoped_generation', 409],
+    ['PAPER_WORKER_BUSY', 'worker_capacity', 429], ['NO_EXECUTABLE_QUOTES', 'simulation_quotes', 422]]) {
+    const evidence = { ...rejection(reason, check), profile: null };
+    assert.equal(paperAdmissionHttpStatus(checkedPaperAdmission(evidence, proposal)), status);
+  }
 });
 
 for (const [reason, check, unavailable] of [

@@ -70,6 +70,7 @@ export interface ScopedMarketGeneration {
   schema_version: 'phase2001-v1';
   generation_id: string;
   inventory_generation_id: string | null;
+  inventory_fingerprint?: string | null;
   network: MarketUniverseNetwork;
   scope: 'NAMESPACE_INVENTORY' | 'NAMESPACE_METADATA';
   dex: string | null;
@@ -106,6 +107,7 @@ export interface ScopedMarketRecord {
   metadata_fingerprint: string;
   trading_state: 'UNKNOWN' | 'DELISTED' | 'HALTED' | 'PAUSED';
   changes: string[];
+  research_payoff?: 'LINEAR_HYPOTHETICAL' | 'UNSUPPORTED';
 }
 
 export interface DiscoveryPageRequest {

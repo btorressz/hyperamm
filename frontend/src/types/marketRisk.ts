@@ -104,6 +104,9 @@ export interface ValuationAssumption {
   provenance: 'FIXED_HYPOTHETICAL_SCENARIO_RATE';
 }
 
+export type PaperFinancialView = Pick<FinancialEvidence, 'evaluated_at' | 'valid_until' | 'status' |
+  'observation' | 'source_fingerprint' | 'source_constraint_reason' | 'source_margin_modes'>;
+
 export const stressFields = ['price_shock_bps', 'collateral_loss_bps', 'capital_reduction_bps', 'funding_cost_bps', 'fees_bps'] as const;
 export type StressField = typeof stressFields[number];
 export type StressAssumption = { name: string } & Record<StressField, string>;

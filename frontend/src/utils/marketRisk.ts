@@ -2,7 +2,7 @@ import { compareDecimal } from './format';
 import type { MarketUniverseIdentity, MarketUniverseMetadata } from '../types/marketUniverse';
 import type {
   FinancialEvidence, FinancialEvidenceSelection, FinancialObservation, FinancialUnit, ObservedCollateral,
-  PaperRiskResult, ResearchRiskModel, ResearchRiskSettings, ResearchMargin, StressAssumption,
+  PaperFinancialView, PaperRiskResult, ResearchRiskModel, ResearchRiskSettings, ResearchMargin, StressAssumption,
 } from '../types/marketRisk';
 import {
   exposureDecimals, marginDecimals, maxResearchStresses, paperRiskResultVersion, riskEvidenceVersion,
@@ -188,13 +188,21 @@ function canonicalUsdc(collateral: ObservedCollateral) {
 
 export function checkedFinancialEvidence(value: unknown, selection: FinancialEvidenceSelection): FinancialEvidence {
   const packet = wire(value);
-  const { metadata, metadata_fingerprint: metadataFingerprint, catalog_fingerprint: catalogFingerprint } = selection;
+  const { metadata, metadata_fingerprint, catalog_fingerprint } = selection;
   noAuthority(packet);
   checkedIdentity(packet.identity, metadata.identity);
   if (packet.schema_version !== riskEvidenceVersion || packet.model_version !== riskModelVersion ||
       packet.scope !== 'LOCAL_PAPER_ONLY' || packet.read_only !== true ||
-      packet.catalog_fingerprint !== catalogFingerprint || packet.metadata_fingerprint !== metadataFingerprint ||
-      !Array.isArray(packet.source_margin_modes) || packet.source_margin_modes.length > 2) invalidFinancialEvidence();
+      packet.catalog_fingerprint !== catalog_fingerprint || packet.metadata_fingerprint !== metadata_fingerprint)
+    invalidFinancialEvidence();
+  checkedPaperFinancialView(packet, selection);
+  return packet as unknown as FinancialEvidence;
+}
+
+export function checkedPaperFinancialView(value: unknown, selection: Omit<FinancialEvidenceSelection, 'catalog_fingerprint'>): PaperFinancialView {
+  const packet = wire(value);
+  const { metadata, metadata_fingerprint: metadataFingerprint } = selection;
+  if (!Array.isArray(packet.source_margin_modes) || packet.source_margin_modes.length > 2) invalidFinancialEvidence();
   const evaluated = marketUniverseTimestamp(packet.evaluated_at);
   const deadline = marketUniverseTimestamp(packet.valid_until);
   const marketTime = marketUniverseTimestamp(metadata.observed_at);
@@ -228,10 +236,10 @@ export function checkedFinancialEvidence(value: unknown, selection: FinancialEvi
       packet.source_margin_modes.length !== modes.length ||
       modes.some((entry, index) => (packet.source_margin_modes as unknown[])[index] !== entry))
     invalidFinancialEvidence();
-  return packet as unknown as FinancialEvidence;
+  return packet as unknown as PaperFinancialView;
 }
 
-export function financialEvidenceIsCurrent(evidence: FinancialEvidence | undefined, now = Date.now()) {
+export function financialEvidenceIsCurrent(evidence: PaperFinancialView | undefined, now = Date.now()) {
   return evidence !== undefined && evidence.status !== 'STALE' &&
     Date.parse(evidence.evaluated_at) <= now && now < Date.parse(evidence.valid_until);
 }
@@ -408,7 +416,7 @@ export function checkedPaperRiskResult(value: unknown, model: ResearchRiskModel,
 
 export function buildRiskSettings(mode: ResearchRiskSettings['mode'], marginMode: ResearchRiskSettings['margin_mode'],
     capital: string, initial: string, maintenance: string, leverage: string, ceiling: string, rate: string,
-    stresses: StressAssumption[], evidence?: FinancialEvidence): ResearchRiskSettings {
+    stresses: StressAssumption[], evidence?: PaperFinancialView): ResearchRiskSettings {
   const names = new Set<string>();
   const checkedStresses = stresses.map(stress => {
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,31}$/.test(stress.name) || names.has(stress.name))

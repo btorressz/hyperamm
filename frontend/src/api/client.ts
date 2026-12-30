@@ -29,11 +29,13 @@ import {
   checkedMarketNamespacePage, checkedMarketUniverse, checkedScopedMarketPage, marketUniverseByteLimit,
   marketUniverseHttpStatus, scopedMarketPageByteLimit,
 } from '../utils/marketUniverse';
-import type { GeneralizedPaperResult, PaperAdmission, PaperBinding, PaperProposal } from '../types/generalizedPaper';
-import { checkedPaperAdmission, checkedPaperResult, paperAdmissionHttpStatus, paperResponseByteLimit } from '../utils/generalizedPaper';
-import { assetPaperReasonText } from '../types/generalizedPaper';
+import type { GeneralizedPaperResult, PaperAdmission, PaperBinding, PaperProposal, ScopedPresetRequest } from '../types/generalizedPaper';
+import { checkedPaperAdmission, checkedPaperResult, checkedScopedPaperProfile, checkedScopedPreset,
+  paperAdmissionHttpStatus, paperResponseByteLimit, scopedPaperProfileByteLimit, scopedPaperSelection,
+  verifyScopedPaperAdmission } from '../utils/generalizedPaper';
+import { assetPaperReasonText, paperProfileVersion } from '../types/generalizedPaper';
 import type { AssetPolicyPreviewRequest } from '../types/assetAmm';
-import { assetPreviewByteLimit, checkedAssetPolicyPreview } from '../utils/assetAmm';
+import { assetPreviewByteLimit, checkedAssetPolicyPreview, type AssetPreviewSelection } from '../utils/assetAmm';
 import { researchFingerprint } from '../utils/researchFingerprint';
 import type { FinancialEvidenceSelection } from '../types/marketRisk';
 import { checkedFinancialEvidence } from '../utils/marketRisk';
@@ -184,11 +186,8 @@ async function generalizedPaperRequest(
   proposal: PaperProposal, expected?: PaperBinding, signal?: AbortSignal,
 ): Promise<PaperAdmission | GeneralizedPaperResult> {
   const path = expected ? 'run' : 'eligibility';
-  const response = await fetch(API + '/generalized-paper/' + path, {
-    method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(expected ? { ...proposal, expected } : proposal),
-  });
-  if (![200, 409, 422, 503].includes(response.status)) {
+  const response = await postPaper(path, expected ? { ...proposal, expected } : proposal, signal);
+  if (![200, 409, 422, 503].includes(response.status) && !(proposal.scoped_selection && response.status === 429)) {
     await response.body?.cancel().catch(() => {});
     throw new Error(response.status === 429 ? 'The shared PAPER worker is busy. Try again after the current run.' :
       response.status === 413 ? 'The PAPER request exceeds its size limit.' : 'The local PAPER request failed.');
@@ -197,6 +196,7 @@ async function generalizedPaperRequest(
   const policyFingerprint = proposal.asset_amm_policy ? await researchFingerprint(proposal.asset_amm_policy) : undefined;
   if (expected && response.ok) {
     const result = checkedPaperResult(wire, proposal, expected, policyFingerprint);
+    await verifyScopedPaperAdmission(result.admission);
     const receipt = response.headers.get('X-Paper-Advisory-Receipt');
     return { ...result, advisory_receipt: advisoryFingerprint(receipt) ? receipt : undefined };
   }
@@ -205,7 +205,26 @@ async function generalizedPaperRequest(
   }
   const admission = checkedPaperAdmission(wire, proposal, policyFingerprint);
   if (response.status !== paperAdmissionHttpStatus(admission)) throw new Error('PAPER decision disagrees with its HTTP status.');
+  await verifyScopedPaperAdmission(admission);
   return admission;
+}
+
+function postPaper(path: string, body: unknown, signal?: AbortSignal) {
+  return fetch(`${API}/generalized-paper/${path}`, {
+    method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+}
+
+function rejectedPaperDraft(wire: unknown, status: number,
+    body: Pick<PaperProposal, 'identity' | 'profile_version' | 'scoped_selection' | 'research_risk' | 'simulated_reference_price'>,
+    fallback: string): never {
+  if ([409, 422, 429, 503].includes(status) && typeof wire === 'object' && wire !== null && 'reason' in wire) {
+    const decision = checkedPaperAdmission(wire, { ...body, scenario: 'QUIET', frames: 40, trace_max_points: 40,
+      economics: { model: 'HYPOTHETICAL_LINEAR' } });
+    if (decision.status !== 'ELIGIBLE' && decision.profile === null && paperAdmissionHttpStatus(decision) === status)
+      throw new Error(assetPaperReasonText[decision.reason] ?? decision.explanation);
+  }
+  throw new Error(fallback);
 }
 
 export const api = {
@@ -255,23 +274,26 @@ export const api = {
     }
     return checkedScopedObservations(await readHistoricalJson(response, marketSummariesByteLimit), selection);
   },
-  assetPolicyPreview: async (body: AssetPolicyPreviewRequest, selection: FinancialEvidenceSelection, signal?: AbortSignal) => {
-    const response = await fetch(API + '/generalized-paper/asset-policy/preview', {
-      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
+  scopedPaperProfile: async (selection: ScopedObservationSelection, resolveCollateral: boolean, signal?: AbortSignal) => {
+    const body = { identity: selection.metadata.identity, scoped_selection: scopedPaperSelection(selection),
+      resolve_collateral: resolveCollateral };
+    const response = await postPaper('scoped-profile', body, signal);
+    const wire = await readHistoricalJson(response, scopedPaperProfileByteLimit);
+    if (response.ok) return checkedScopedPaperProfile(wire, selection);
+    return rejectedPaperDraft(wire, response.status, { ...body, profile_version: paperProfileVersion,
+      simulated_reference_price: '1' }, 'The selected market evidence could not be prepared.');
+  },
+  scopedPaperPreset: async (body: ScopedPresetRequest, signal?: AbortSignal) => {
+    const response = await postPaper('preset', body, signal);
+    const wire = await readHistoricalJson(response, assetPreviewByteLimit);
+    if (response.ok) return checkedScopedPreset(wire, body);
+    return rejectedPaperDraft(wire, response.status, body, 'The hypothetical preset could not be prepared.');
+  },
+  assetPolicyPreview: async (body: AssetPolicyPreviewRequest, selection: AssetPreviewSelection, signal?: AbortSignal) => {
+    const response = await postPaper('asset-policy/preview', body, signal);
     const wire = await readHistoricalJson(response, assetPreviewByteLimit);
     if (response.status === 200) return checkedAssetPolicyPreview(wire, body, selection);
-    if ([409, 422, 503].includes(response.status)) {
-      const decision = checkedPaperAdmission(wire, {
-        ...body, scenario: 'QUIET', frames: 40, trace_max_points: 40,
-        economics: { model: 'HYPOTHETICAL_LINEAR' },
-      });
-      if (decision.status !== 'ELIGIBLE' && decision.profile === null &&
-          paperAdmissionHttpStatus(decision) === response.status)
-        throw new Error(assetPaperReasonText[decision.reason] ?? decision.explanation);
-    }
-    throw new Error('The asset AMM research draft could not be prepared.');
+    return rejectedPaperDraft(wire, response.status, body, 'The asset AMM research draft could not be prepared.');
   },
   paperEligibility: async (proposal: PaperProposal, signal?: AbortSignal): Promise<PaperAdmission> => {
     const evidence = await generalizedPaperRequest(proposal, undefined, signal);

@@ -1,8 +1,64 @@
-import type { MarketUniverseEligibility, MarketUniverseIdentity, MarketUniverseMetadata } from './marketUniverse';
-import type { FinancialObservation, FinancialSourceStatus, PaperRiskResult, ResearchRiskModel, ResearchRiskSettings } from './marketRisk';
-import type { AssetAmmResearchPolicy } from './assetAmm';
+import type { MarketCapabilityEvidence, MarketUniverseEligibility, MarketUniverseIdentity, MarketUniverseMetadata,
+  ScopedMarketGeneration, ScopedMarketRecord } from './marketUniverse';
+import type { FinancialObservation, FinancialSourceStatus, PaperFinancialView, PaperRiskResult, ResearchRiskModel,
+  ResearchRiskSettings } from './marketRisk';
+import type { AssetAmmModel, AssetAmmResearchControls, AssetAmmResearchPolicy, AssetFamily, AssetResearchClassification } from './assetAmm';
 
 export const paperProfileVersion = 'phase182-v1';
+export const scopedPaperVersion = 'phase204-v1';
+export const presetVersion = 'phase205-v1';
+
+export interface ScopedPaperSelection {
+  generation_id: string;
+  metadata_fingerprint: string;
+}
+
+export interface ScopedPaperEvidence {
+  schema_version: typeof scopedPaperVersion;
+  generation: ScopedMarketGeneration;
+  record: ScopedMarketRecord;
+  inventory: unknown;
+  financial: FinancialObservation;
+  valid_until: string;
+  max_age_seconds: number;
+}
+
+export interface ScopedPaperProfile {
+  evidence: ScopedPaperEvidence;
+  scoped_evidence_fingerprint: string;
+  capability: MarketCapabilityEvidence;
+  financial: PaperFinancialView;
+}
+
+export interface ScopedPaperScenario {
+  version: typeof scopedPaperVersion;
+  capital_quote: string;
+  movement_multiplier: string;
+  book_levels_per_side: number;
+  funding_rate: string;
+}
+
+export interface ScopedPresetRequest {
+  profile_version: typeof paperProfileVersion;
+  identity: MarketUniverseIdentity;
+  scoped_selection: ScopedPaperSelection;
+  family: AssetFamily;
+  amm_model: AssetAmmModel;
+  simulated_reference_price: string;
+  minimum_order_notional: string;
+  capital_quote: string;
+}
+
+export interface ScopedPreset {
+  version: typeof presetVersion;
+  classification: AssetResearchClassification;
+  controls: AssetAmmResearchControls;
+  scenario: string;
+  scoped_scenario: ScopedPaperScenario;
+  synthetic_top_depth_quote: string;
+  economics: Required<HypotheticalEconomics>;
+  assumption_description: string;
+}
 
 export interface HypotheticalEconomics {
   model: 'HYPOTHETICAL_LINEAR';
@@ -23,10 +79,14 @@ export interface PaperProposal {
   economics: HypotheticalEconomics;
   research_risk?: ResearchRiskSettings;
   asset_amm_policy?: AssetAmmResearchPolicy;
+  scoped_selection?: ScopedPaperSelection;
+  scoped_scenario?: ScopedPaperScenario;
 }
 
 export interface PaperBinding {
-  catalog_fingerprint: string;
+  catalog_fingerprint?: string | null;
+  binding_version?: typeof scopedPaperVersion;
+  scoped_evidence_fingerprint?: string;
   metadata_fingerprint: string;
   profile_fingerprint: string;
   configuration_fingerprint: string;
@@ -56,6 +116,7 @@ export interface GeneralizedMarketProfile {
   metadata_fingerprint: string;
   profile_fingerprint: string;
   simulated_reference_price: string;
+  scoped_evidence_fingerprint?: string;
   synthetic_top_depth_quote: string;
   economics: Required<HypotheticalEconomics>;
   reference_source: 'USER_SUPPLIED_SYNTHETIC';
@@ -98,6 +159,16 @@ export const paperReasons = {
   ADVISORY_UNAVAILABLE: 'advisory_snapshot_fingerprint',
   ADVISORY_STALE: 'advisory_snapshot_fingerprint',
   ORDER_NOTIONAL_TOO_SMALL: 'minimum_order_notional',
+  SCOPED_GENERATION_STALE: 'scoped_generation',
+  SCOPED_EVIDENCE_FINGERPRINT_MISMATCH: 'scoped_evidence_fingerprint',
+  MARKET_HALTED: 'trading_state',
+  MARKET_PAUSED: 'trading_state',
+  PRECISION_UNSUPPORTED: 'instrument_precision',
+  UNSUPPORTED_INSTRUMENT_PAYOFF: 'instrument_payoff',
+  SCOPED_ADVISORY_UNSUPPORTED: 'advisory_snapshot_fingerprint',
+  ASSET_POLICY_REQUIRED: 'asset_amm_policy',
+  PAPER_WORKER_BUSY: 'worker_capacity',
+  NO_EXECUTABLE_QUOTES: 'simulation_quotes',
 } as const;
 export type PaperReason = keyof typeof paperReasons;
 
@@ -107,6 +178,8 @@ export const assetPaperReasonText: Partial<Record<PaperReason, string>> = {
   ADVISORY_UNAVAILABLE: 'The server has no retained advisory snapshot for this fingerprint.',
   ADVISORY_STALE: 'The advisory snapshot expired. Refresh the advisory evidence.',
   ORDER_NOTIONAL_TOO_SMALL: 'A normalized quote is below the selected minimum order notional.',
+  SCOPED_GENERATION_STALE: 'The selected discovery generation expired or was retired. In Market Explorer, restart discovery and select the market again.',
+  SCOPED_EVIDENCE_FINGERPRINT_MISMATCH: 'The selected research evidence changed. Prepare the selected market and check eligibility again.',
 };
 
 interface PaperDecisionEvidence {
@@ -120,6 +193,8 @@ interface PaperDecisionEvidence {
   execution_eligible: false;
   limitations: string[];
   risk_source_status?: FinancialSourceStatus;
+  scoped_evidence?: ScopedPaperEvidence;
+  capability?: MarketCapabilityEvidence;
 }
 
 export type PaperAdmission = PaperDecisionEvidence & (

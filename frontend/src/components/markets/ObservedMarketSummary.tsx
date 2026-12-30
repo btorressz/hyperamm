@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useMarketSummaries, type useScopedMarketObservation } from '../../hooks/useMarketSummaries';
 import type { MarketCapability } from '../../types/marketUniverse';
 import { observedNumber, type MarketSummaryScope } from '../../utils/marketSummaries';
@@ -41,7 +42,26 @@ function receipt(at: string) {
   return <time dateTime={at} title={at}>{Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 1000))}s ago</time>;
 }
 
-export function ScopedObservedMarketSummary({ observation }: { observation: ReturnType<typeof useScopedMarketObservation> }) {
+type ScopedObservationView = Pick<ReturnType<typeof useScopedMarketObservation>, 'result' | 'current' | 'error' | 'isFetching'>;
+
+export function CapturedScopedObservation({ result }: { result: NonNullable<ScopedObservationView['result']> }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const update = () => tick(value => value + 1);
+    const deadlines = [result.capability.valid_until, result.capability.financial_valid_until,
+      result.context?.valid_until, result.book?.valid_until];
+    const timers = deadlines.flatMap(deadline => deadline ? [window.setTimeout(update, Math.max(0, Date.parse(deadline) - Date.now()))] : []);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      timers.forEach(clearTimeout);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, [result]);
+  return <ScopedObservedMarketSummary observation={{ result, current: deadline => !!deadline && Date.now() < Date.parse(deadline),
+    isFetching: false, error: undefined }} />;
+}
+
+export function ScopedObservedMarketSummary({ observation }: { observation: ScopedObservationView }) {
   const { result, current, error, isFetching } = observation;
   if (!result) return <p role="status">{isFetching ? 'Loading public market evidence…' : error ?? 'Public market evidence unavailable.'}</p>;
   const { capability, context, book } = result;

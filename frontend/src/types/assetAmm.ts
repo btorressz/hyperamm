@@ -1,6 +1,6 @@
 import type { MarketUniverseIdentity, MarketUniverseMetadata } from './marketUniverse';
 import type { FinancialUnit, ResearchRiskSettings } from './marketRisk';
-import type { paperProfileVersion } from './generalizedPaper';
+import type { paperProfileVersion, ScopedPaperSelection } from './generalizedPaper';
 
 export const assetAmmVersion = 'phase185a-v1';
 export const assetFamilies = {
@@ -63,7 +63,8 @@ export interface AssetAmmResearchPolicy extends Versioned, ResearchAuthority {
   hypothetical_accounting_unit: Extract<FinancialUnit, { kind: 'HYPOTHETICAL_QUOTE' }>;
   simulated_reference_price: string;
   declared_at: string;
-  catalog_fingerprint: string;
+  catalog_fingerprint: string | null;
+  scoped_evidence_fingerprint?: string;
   research_risk_fingerprint: string | null;
   advisory_snapshot_fingerprint: string | null;
   reference_provenance: 'USER_SUPPLIED_SYNTHETIC';
@@ -92,7 +93,8 @@ export type AssetControlInputs = Pick<AssetAmmResearchControls, AssetDecimalFiel
 export interface AssetPolicyPreviewRequest {
   profile_version: typeof paperProfileVersion;
   identity: MarketUniverseIdentity;
-  catalog_fingerprint: string;
+  catalog_fingerprint?: string | null;
+  scoped_selection?: ScopedPaperSelection;
   simulated_reference_price: string;
   minimum_order_notional: string;
   family: AssetFamily;

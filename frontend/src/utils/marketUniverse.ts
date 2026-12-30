@@ -1,7 +1,8 @@
 import type {
   DiscoveryPageRequest, MarketNamespace, MarketUniverseIdentity, MarketUniverseMetadata, MarketUniverseNetwork, MarketUniverseResponse,
-  ScopedMarketPage, ScopedMarketPageRequest, ScopedMarketRecord,
+  ScopedMarketPage, ScopedMarketPageRequest, ScopedMarketRecord, ScopedObservationSelection,
 } from '../types/marketUniverse';
+import type { ScopedObservationResponse } from './marketSummaries';
 
 export const marketUniverseByteLimit = 5_000_000;
 const maxRecords = 4096;
@@ -258,14 +259,22 @@ export function marketResearchAvailability(
   return current && decision.discovery_eligible ? 'check-required' : 'unavailable';
 }
 
-export interface MarketResearchHandoff {
+export interface LegacyMarketResearchHandoff {
   key: string;
   catalogFingerprint: string;
   metadataFingerprint: string;
 }
 
+export interface ScopedMarketResearchHandoff {
+  key: string;
+  selection: ScopedObservationSelection;
+  observation?: ScopedObservationResponse['results'][number];
+}
+
+export type MarketResearchHandoff = LegacyMarketResearchHandoff | ScopedMarketResearchHandoff;
+
 export function matchesMarketResearchHandoff(
-  catalog: MarketUniverseResponse | undefined, handoff: MarketResearchHandoff, now = Date.now(),
+  catalog: MarketUniverseResponse | undefined, handoff: LegacyMarketResearchHandoff, now = Date.now(),
 ): boolean {
   if (!catalog || catalog.catalog_fingerprint !== handoff.catalogFingerprint ||
       now >= marketCatalogDeadline(catalog)) return false;

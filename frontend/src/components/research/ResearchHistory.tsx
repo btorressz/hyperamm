@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { boundResult, checkedJobs, operations, verify, type ResearchJob } from '../../utils/researchJobs';
 import { researchFingerprint } from '../../utils/researchFingerprint';
-import { checkedPaperResult } from '../../utils/generalizedPaper';
+import { checkedPaperResult, verifyScopedPaperAdmission } from '../../utils/generalizedPaper';
 import { checkedComparison } from '../../utils/researchVault';
 import { checkedComparisonResponse } from '../../utils/scenarioReplayComparison';
 import { checkedReplayResult, readSegmentArchive, researchPaperDefaults } from '../../utils/replayEvidence';
@@ -30,7 +30,8 @@ async function restore(job: ResearchJob, signal: AbortSignal): Promise<ReactNode
       const { proposal, expected } = request as {proposal: PaperProposal; expected: PaperBinding};
       const policy = proposal.asset_amm_policy;
       const evidence = checkedPaperResult(result, proposal, expected, policy ? await researchFingerprint(policy) : undefined);
-      verify(evidence.result_fingerprint === fingerprint && expected.catalog_fingerprint === r.catalog_fingerprint &&
+      await verifyScopedPaperAdmission(evidence.admission);
+      verify(evidence.result_fingerprint === fingerprint && (expected.catalog_fingerprint ?? null) === r.catalog_fingerprint &&
         expected.metadata_fingerprint === r.source_fingerprint);
       return <PaperResult completed={{evidence, receivedAt: r.accepted_at}} guided={false} />;
     }
