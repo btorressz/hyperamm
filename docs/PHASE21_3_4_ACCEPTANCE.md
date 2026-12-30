@@ -217,6 +217,17 @@ PYTHONPATH=.:tests python tests/phase212_official_portfolio.py --stress
 
 The restart-and-restore test passed in a disposable process and through a verified staged backup. It checks altered arm identity, scenario, collateral rate, ledger funding, margin context, agent material and comparison data, together with the original response and journal bytes after process replacement. Recovery-disabled comparison returned verifiable evidence without a job receipt. Both local and Redis-backed tests confirmed one admission with no nested execution. Cancellation kept the worker occupied until the stressed arm finished.
 
+### Backend regression
+
+Run from `backend/` using the pinned dependencies.
+
+```sh
+PYTHONPATH=.:tests OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  python -m pytest -n 4 --dist loadfile -q -rs --tb=short --junitxml=backend.xml
+```
+
+The first complete run on the final backend behavior recorded 4,781 passes, one failure, nine warnings, zero errors and zero skips in 909.79 s. The failure came from the existing preflight shutdown test's comparison of recyclable thread IDs after the workers joined. That test passed in isolation on frozen main and on the candidate. The correction tracks the same worker objects through shutdown and asserts that each has exited. All admission, cancellation and drain assertions remain in place. The executor shutdown implementation is unchanged. The warnings cover the existing TestClient and Pydantic notices, one scikit-learn deprecation and an intentional malformed serialization fixture.
+
 ### Frontend regression
 
 The final frontend behavior revision `8cb7befd67ea7cfcb2fc184858f2092718263ca4` passed TypeScript and the production build. All 982 unit tests passed in 29.63 s with zero failures, cancellations or skips, and the existing Zustand storage notice. Vite took 11.25 s and emitted 15 dependency directive notices and one chunk-size notice. An initial sandbox run reported five loopback `listen EPERM` failures. The final run used approved loopback access.
