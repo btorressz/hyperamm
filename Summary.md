@@ -1,5 +1,9 @@
 # HyperAMM — Project Summary
 
+## Phase 21.3 and 21.4 portfolio research
+
+Generalized Portfolio Research compares actual coordinated PAPER runs under explicit hypothetical price, liquidity, funding, availability, reference and collateral assumptions. Each arm has an independent ledger and full quote authorization witnesses. The comparison separates event-time flows from closing collateral valuation and carries per-market supervisory and informational adviser evidence. [Architecture and limits](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md#generalized-portfolio-stress)
+
 Phase 21.2 runs bounded hypothetical portfolios of independently qualified Core and HIP-3 perpetuals. Both existing AMMs advance on the same modeled grid within one shared research-worker job. The portfolio constrains candidate orders before matching, reconciles capital in each dedicated partition and retains a versioned receipt for offline review. Comparable totals depend on explicit financial-unit evidence. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_2_ACCEPTANCE.md)
 
 The Phase 21.3 and 21.4 entry checkpoint makes the authorization, margin and cancellation evidence in new coordinated receipts independently checkable. The original receipt format remains available for historical inspection. [Checkpoint](docs/PHASE21_3_4_ACCEPTANCE.md)

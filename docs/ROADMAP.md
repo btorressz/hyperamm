@@ -55,7 +55,8 @@
 | 20.7 | MERGED PR #120 · CONDITIONAL | Repeatable bounded provider coverage, independent numerical and durability verification, and final Phase 20 disposition. [Coverage](PHASE20_PERP_COVERAGE_MATRIX.md) · [Acceptance](PHASE20_MARKET_ACCEPTANCE.md) |
 | 21.0 and 21.1 | MERGED PR #121 | Canonical multi-perpetual portfolio preview, per-leg evidence, and unit-aware capital partitions, reservations and valuation. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](PHASE21_0_1_ACCEPTANCE.md) |
 | 21.2 | MERGED | Shared-clock PAPER execution, quote coordination, allocated-capital accounting and durable receipts. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#coordinated-execution) · [Acceptance](PHASE21_2_ACCEPTANCE.md) |
-| 21.3 and 21.4 entry checkpoint | DRAFT REVIEW | Strengthen offline verification of coordinated PAPER receipt evidence before adding portfolio stress and agent analytics. [Checkpoint](PHASE21_3_4_ACCEPTANCE.md) |
+| 21.3 and 21.4 entry checkpoint | MERGED PR #123 | Full quote, margin, cancellation and retained supervisor recommendation verification. [Checkpoint](PHASE21_3_4_ACCEPTANCE.md) |
+| 21.3 and 21.4 | DRAFT REVIEW | Generalized funding and fees, deterministic cross-asset stress, qualified risk and nine-agent evidence, and durable baseline-versus-stress comparisons. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#generalized-portfolio-stress) · [Acceptance](PHASE21_3_4_ACCEPTANCE.md#phase-213-and-214-implementation-acceptance) |
 | 21.3–21.6 | PLANNED | Portfolio funding and stress, agent boundaries, institutional analytics and broader acceptance. [Handoff](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#phase-213-and-214-handoff) |
 
 ## Phase 6 extension points

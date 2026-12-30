@@ -72,8 +72,7 @@ async def run(*, stress=False):
                                     for key in ("movement_multiplier", "book_levels_per_side", "funding_rate")})
                 assumptions.update(quote_unit=quote, minimum_order_notional="10", simulated_reference_price=reference)
                 if stress:
-                    assumptions.update(scenario="POSITIVE_FUNDING_STRESS", funding_rate="0.0003",
-                                       movement_multiplier="3", trace_max_points=20)
+                    assumptions.update(funding_rate="0.0003", trace_max_points=20)
                     assumptions["economics"]["funding_interval_seconds"] = 4 if not dex else 6
                 identity = record.metadata.identity.model_dump(mode="json")
                 selection = {"generation_id": scope.generation.generation_id,
@@ -92,6 +91,11 @@ async def run(*, stress=False):
                         report["rejection"] = response.json()
                         return report
                     preview = response.json()
+                    if stress:
+                        for saved, captured in zip(report["scopes"], preview["legs"], strict=True):
+                            assert saved["identity"] == captured["identity"]
+                            saved.update(observed_at=captured["source"]["metadata"]["observed_at"],
+                                         source_fingerprint=captured["source_fingerprint"])
                     before = budget.report()["actual_requests"]
                     request = {
                         "config": preview["config"], "expected": preview["binding"], "evaluated_at": preview["evaluated_at"],

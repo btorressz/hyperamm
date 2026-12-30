@@ -124,6 +124,19 @@ async def test_failed_stress_arm_publishes_no_baseline_receipt(monkeypatch):
             assert job.state == "INTERRUPTED" and job.receipt is None
 
 
+async def test_oversized_comparison_cannot_publish_truncated_evidence(monkeypatch):
+    monkeypatch.setattr(generalized_stress, "MAX_EXECUTION_RESPONSE_BYTES", 2048)
+    with TemporaryDirectory(prefix=".phase2134-size-", dir=Path.cwd()) as directory:
+        async with compatibility_fixture(monkeypatch, Path(directory)) as (fixture, journal):
+            fixture.app.include_router(router)
+            preview = await accepted(fixture, await portfolio_draft(fixture))
+            response = await fixture.client.post(ROUTE, json=gap_request(preview))
+            assert response.status_code == 413
+            assert response.json()["detail"]["code"] == "RESPONSE_TOO_LARGE"
+            job, = journal.recent(10)
+            assert job.receipt is None and job.state == "INTERRUPTED"
+
+
 async def test_cancelled_waiter_leaves_stress_arm_under_worker_ownership(portfolio, monkeypatch):
     preview = await accepted(portfolio, await portfolio_draft(portfolio))
     loop = asyncio.get_running_loop()

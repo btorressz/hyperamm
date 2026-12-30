@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased · Phase 21.2 receipt hardening
+## Unreleased · Phase 21.3 and 21.4
+
+- Add an explicit generalized portfolio stress comparison with shared worker admission, deterministic scenario inputs, full authorization witnesses and offline receipt inspection.
+- Attribute modeled fees and funding by market, DEX and partition. Reconcile native equity and distinguish event-time flows from closing reporting valuation and collateral devaluation.
+- Present qualified cross-asset risk, existing supervisory recommendations, predictive SHADOW availability and informational adviser limitations in Portfolio Research and Research History.
+
+## Phase 21.2 receipt hardening · merged PR #123
 
 - Reconcile coordinated PAPER cancellation timing, full quote and accounting authorization, qualified margin, and supervisory material during offline verification. Version the added evidence for new receipts and retain the reader for the original format. [Entry checkpoint](docs/PHASE21_3_4_ACCEPTANCE.md)
 

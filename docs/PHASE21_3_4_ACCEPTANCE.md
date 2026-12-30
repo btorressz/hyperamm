@@ -122,3 +122,33 @@ The native harness ran 60 engine invocations and exercised all six existing nati
 ## Handoff
 
 `GeneralizedPortfolioPreview` and `GeneralizedPortfolioExecutionResult` carry the reviewed cohort, capital ownership, AMM settings, modeled grid, fills, ledger, per-market P&L, partition equity, exposures, reservations and receipt provenance. The witnessed execution adds independently checkable quote, margin and authority-driving recommendation material for future comparisons. Generalized event-time funding attribution, cross-asset stress execution, portfolio-level supervisory and advisory presentation, and durable comparison contracts remain Phase 21.3 and 21.4 work. Phase 21.5 can use those contracts once the comparison evidence is accepted.
+
+## Phase 21.3 and 21.4 implementation acceptance
+
+The implementation starts from GitHub `main` at `12db9a276a8cda320b939dabf956a3de81a7976c`, the merge of PR #123. PR #121 is `4c6d62b3f240be7411dde037ef12648eaf60f01e` and PR #122 is `85e6c5a742656e8e60e6e78ee6de80a3b9082d88`. The preceding sections describe the historical entry checkpoint. The scoped compatibility fixture now advances discovery expiry with its modeled UTC clock. The focused predecessor run passed 42 checks with two TestClient deprecation warnings. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#generalized-portfolio-stress)
+
+### Implementation verification
+
+- Both arms use the coordinated PAPER owner, both AMMs and the hardened Phase 21.2 authorization and order-state witnesses. The comparison regenerates the stressed datasets using the retained configuration and source evidence, and checks pre-onset frame and ledger parity.
+- The scenario tests exercised ten transformations through coordinated PAPER and offline verification. Downtime tests verify blocked matching, quote admission and cancellation confirmation, including release at actual recovery after a pending deadline.
+- Ten focused numerical tests passed. Funding received 120, paid 100 and net 20. Mixed funding of 100 USDC and 0.04 ETH totaled 200 USDC with an explicit 2,500 quote per ETH valuation. Removing the valuation made the complete reporting total unavailable. Collateral revaluation of 100,000 USDC and 20 ETH changed reporting value from 150,000 to 140,000 while native ETH stayed 20. Independent fee and P&L arithmetic gives ending equity 101,200. Signed exposure of +60,000 and −40,000 gives gross 100,000 and arithmetic signed 20,000. Additional cases cover ledger tampering, positive and negative funding, pre-authorization settlement ordering, fees by role, deficits and negative equity. [Numerical tests](../backend/tests/test_phase213_financial_attribution.py)
+- A single local or Redis-coordinated admission owns both arms. A valid baseline does not publish on an interrupted stressed arm. Retained records include both complete arm results and their replayable financial, risk, quote and recommendation evidence. [Worker and receipt tests](../backend/tests/test_phase2134_stress_execution.py)
+
+### Compatibility reproduction
+
+Use CPython 3.12.14, the existing Phase 20 dependency pins, and the following commands from `backend/`. For the original Phase 21.2 output, first run the original probe on PR #122. Its separate format and dependent digests are intentional. The hardened probe's `--check-frozen` comparison checks the earlier financial and execution fields.
+
+```sh
+export PYTHONPATH=.:tests OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python tests/phase212_portfolio_compatibility.py --check-frozen /path/to/original-phase212.json > hardened-phase212.json
+python tests/phase2134_portfolio_compatibility.py > phase2134-a.json
+python tests/phase2134_portfolio_compatibility.py > phase2134-b.json
+cmp phase2134-a.json phase2134-b.json
+sha256sum phase2134-a.json
+```
+
+The two-arm fixture uses Core BTC, Core ETH and HIP-3 `xyz:BTC`, both AMMs, a 20-frame shared clock, 4-, 6- and 8-second funding intervals and isolated USDC and ETH partitions. It records positive and negative modeled rate changes, explicit ETH reporting devaluation, authorization witnesses, agent evidence and durable readback. Forked configuration or evidence submissions fail closed. [Fixture](../backend/tests/phase2134_portfolio_compatibility.py)
+
+### Phase 21.5 handoff
+
+The preview and comparison contracts provide canonical per-market configuration, allocations, every retained leg execution and both AMM choices, financial and risk projections, agent evidence and source provenance. The existing Research History result returns exportable comparison evidence in JSON. Venue margin and liquidation support still depends on the captured research model. Scoped inputs lack qualified standalone funding and quote adviser cohorts, and predictive SHADOW model probabilities are unavailable in this workflow. The next milestone owns the institutional terminal presentation.
