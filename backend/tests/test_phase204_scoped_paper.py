@@ -1,7 +1,9 @@
 """Selected scoped PAPER from discovery through the shared worker and durable journal."""
+import asyncio
 from copy import deepcopy
 from decimal import Decimal
 import json
+from threading import Event
 
 import pytest
 from pydantic import ValidationError
@@ -10,9 +12,10 @@ from app.api.market_universe import paper_router
 from app.api.recovery import RecoveredReadOnly
 from app.api.research_jobs import CompletionHeader, router as jobs_router
 from app.market_data.market_universe_contracts import MAX_CATALOG_RECORDS
-from app.market_data.market_universe_discovery import MAX_NAMESPACES
+from app.market_data.market_universe_discovery import DiscoveryFailure, MAX_NAMESPACES
 from app.recovery import backup, receipts
 from app.recovery.journal import ResearchJournal
+from app.simulation import executor as worker
 from app.simulation import generalized_market_profiles as profiles
 from app.simulation.engine import SimulationEngine
 from app.simulation.generalized_market_profiles import GeneralizedPaperResult
@@ -20,7 +23,7 @@ from test_phase181_market_discovery import meta, row
 from test_phase183b_market_risk_metadata import market_wire, observation, spot_wire, tier
 from test_phase183c_market_risk_calculations import hypothetical, sourced
 from test_phase186h_market_summaries import SummaryProvider
-from test_phase194_recovery import configure, generation, private, provision  # noqa: F401
+from test_phase194_recovery import STATUS, checksums, configure, generation, private, provision, serve  # noqa: F401
 from test_phase203_scoped_observations import clock, scoped  # noqa: F401
 
 URL = "/generalized-paper"
@@ -119,6 +122,63 @@ async def test_selected_core_readiness_only_promotes_the_admitted_curve(paper):
         "CONSTANT_PRODUCT": "SCENARIO_REQUIRED", "CONCENTRATED": "FEASIBLE",
     }
     assert capability["decisions"]["OPERATIONAL_ELIGIBLE"]["status"] == "RESTRICTED"
+
+
+async def test_retained_search_requires_namespace_generation_for_observation_and_paper(paper):
+    selection, proposal = await draft(paper, dex="xyz")
+    path = "/market-universe/markets"
+    query = {"coverage": "RETAINED", "exact_identity": "HYPERLIQUID:MAINNET:HIP3_PERP:xyz:BTC"}
+    calls = list(paper.provider.calls)
+    page = (await paper.client.get(path, params=query)).json()
+    assert paper.provider.calls == calls
+    assert page["match_count"] == 1
+    assert page["searched_scopes"][0]["generation_id"] == selection["generation_id"]
+    aggregate = page["generation"]["generation_id"]
+    assert aggregate != selection["generation_id"]
+    invalid = await paper.post(dict(selection, generation_id=aggregate))
+    assert (invalid.status_code, invalid.json()["detail"]) == (409, "GENERATION_EXPIRED")
+    rejected = await paper.client.post(f"{URL}/eligibility", json=dict(proposal, scoped_selection=dict(
+        proposal["scoped_selection"], generation_id=aggregate,
+    )))
+    assert (rejected.status_code, rejected.json()["reason"]) == (409, "SCOPED_GENERATION_STALE")
+    assert paper.provider.calls == calls
+    valid = await paper.post(selection)
+    assert valid.is_success
+    assert valid.json()["results"][0]["capability"]["generation_id"] == selection["generation_id"]
+    await admit(paper, proposal)
+
+
+async def test_scoped_capacity_is_shared_with_legacy_research_after_waiter_cancellation(paper, monkeypatch):
+    _, proposal = await draft(paper)
+    eligibility = await admit(paper, proposal)
+    started, release, drained = Event(), Event(), Event()
+    original = worker._run
+
+    def block_legacy(operation, inputs):
+        if operation != "run_scenario":
+            return original(operation, inputs)
+        started.set()
+        try:
+            assert release.wait(10), "legacy worker did not receive its release signal"
+        finally:
+            drained.set()
+
+    monkeypatch.setattr(worker, "_run", block_legacy)
+    waiter = asyncio.create_task(paper.executor.execute("run_scenario"))
+    request = dict(proposal, expected=eligibility["binding"])
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        busy = await paper.client.post(f"{URL}/run", json=request)
+        assert (busy.status_code, busy.json()["reason"]) == (429, "PAPER_WORKER_BUSY")
+    finally:
+        release.set()
+    assert await asyncio.to_thread(drained.wait, 5)
+    await paper.executor.shutdown()
+    closed = await paper.client.post(f"{URL}/run", json=request)
+    assert (closed.status_code, closed.json()["reason"]) == (429, "PAPER_WORKER_BUSY")
 
 
 async def test_stale_preview_and_funding_precision_diagnostics(paper):
@@ -251,15 +311,32 @@ async def test_receipt_remains_inspectable_after_retirement_and_backup_restore(p
             receipts.identities("run_generalized_paper", envelope["inputs"], tampered)
     paper.executor.journal = None
     paper.clock.advance(61)
+    retired = await paper.client.post(f"{URL}/run", json=run)
+    assert (retired.status_code, retired.json()["reason"]) == (409, "SCOPED_GENERATION_STALE")
     paper.provider.markets["xyz"]["universe"][0]["isDelisted"] = True
+    _, delisted = await paper.market(dex="xyz")
+    assert delisted.trading_state == "DELISTED"
+    assert delisted.metadata_fingerprint != proposal["scoped_selection"]["metadata_fingerprint"]
+    paper.clock.advance(61)
+    paper.provider.markets["xyz"] = DiscoveryFailure("TIMEOUT")
+    unavailable = await paper.discovery.market_page(network="MAINNET", dex="xyz")
+    assert (unavailable.status, unavailable.error) == ("UNAVAILABLE", "TIMEOUT")
     await paper.discovery.close()
+
+    with serve(settings, private / "scoped-restart.log") as http:
+        assert http.get(f"/api/v1{url}").json() == historical
+        assert http.get(STATUS).json()["stores"]["research"]["counts"]["jobs"] == 1
 
     source, seal = generation(settings)
     target = provision(private, "restore")
     backup.stage_restore(source, target, settings)
-    restored = target / f"restore-{seal.manifest.backup_id}" / "research"
-    with ResearchJournal(restored) as journal:
-        paper.app.state.research_journal = journal
-        paper.app.state.recovery_read_only = True
-        assert (await paper.client.get(url)).json() == historical
-        assert (await paper.client.post(f"{URL}/run", json=run)).status_code == 403
+    restored = target / f"restore-{seal.manifest.backup_id}"
+    review = settings.model_copy(update={"recovery_restore_root": str(restored)})
+    with serve(review, private / "scoped-restored-review.log") as http:
+        status = http.get(STATUS).json()
+        assert status["state"] == "RESTORE_REVIEW_REQUIRED"
+        assert status["stores"]["research"]["counts"]["jobs"] == 1
+        assert http.get(f"/api/v1{url}").json() == historical
+        assert http.post(f"/api/v1{URL}/run", json=run).status_code == 403
+        assert http.get("/api/v1/market-universe/namespaces").json()["error"] == "DISABLED"
+    assert checksums(restored) == checksums(source)
