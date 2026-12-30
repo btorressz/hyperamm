@@ -6,7 +6,7 @@ import pytest
 from app.amm.models import AmmModel
 from app.execution.paper import PaperExecutionAdapter
 from app.execution.research import PaperExecutionAssumptions
-from app.risk.authorization import fingerprint
+from app.risk.authorization import fingerprint, recompute_authorization_fingerprint
 from app.simulation import engine, generalized_market_profiles as paper
 from app.simulation.scenarios import ScenarioName
 from app.simulation.scoped_scenario import ScopedScenarioAssumptions
@@ -67,6 +67,12 @@ async def test_selected_quotes_reach_matching_and_keep_pending_cancel_reserved(m
         assert isinstance(completion, engine.SimulationFrameCompletion)
         assert completion.quotes == (keep,)
         assert completion.authorization_fingerprint == authorizations[0].authorization_fingerprint
+        assert completion.authorization.model_dump(exclude={"created_at"}) == authorizations[0].model_dump(
+            exclude={"created_at"},
+        )
+        assert completion.authorization.created_at == proposal.state.timestamp
+        assert recompute_authorization_fingerprint(completion.authorization) == completion.authorization_fingerprint
+        assert fingerprint(completion.risk_decision) == completion.authorization.risk_fingerprint
         assert len(submitted) == 1 and submitted[0].level_index == keep.level_index
         assert submitted[0].price == keep.price and submitted[0].size == keep.size
         resting = completion.state.orders[0]
@@ -112,3 +118,20 @@ async def test_reduced_lots_and_minimum_notional_are_rechecked_before_submission
     assert not completion.quotes
     assert completion.risk_reason == "PRECISION_OR_MINIMUM_NOTIONAL"
     assert completion.state.submitted_order_count == 0
+
+
+async def test_immediate_fill_retires_remaining_coordinated_submissions(monkeypatch):
+    inputs = compiled_inputs()
+    inputs["simulation_config"] = inputs["simulation_config"].model_copy(
+        update={"execution": PaperExecutionAssumptions()},
+    )
+    # Trigger a synchronous fill without replacing the real adapter's fill or accounting callbacks.
+    monkeypatch.setattr(PaperExecutionAdapter, "_crosses", lambda adapter, order: True)
+    async with aclosing(engine.SimulationEngine().run_frames(**inputs)) as frames:
+        proposal = await anext(frames)
+        assert len(proposal.quotes) > 1
+        completion = await frames.asend(proposal.quotes)
+    assert completion.risk_reason == "AUTHORIZATION_RETIRED_AFTER_FILL"
+    assert completion.state.submitted_order_count == completion.state.fill_count == 1
+    assert not completion.state.orders
+    assert completion.state.vault.position_base != 0

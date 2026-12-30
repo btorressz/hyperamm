@@ -15,8 +15,8 @@ from app.execution.order_manager import OrderManager
 from app.execution.paper import PaperExecutionAdapter
 from app.execution.research import MODEL_LIMITATIONS
 from app.market_data.history import MarketPriceHistory
-from app.risk.authorization import authorize,fingerprint
-from app.risk.firewall import RiskFirewall,RiskFirewallConfig
+from app.risk.authorization import FinalQuoteAuthorization, authorize, fingerprint
+from app.risk.firewall import RiskDecision, RiskFirewall, RiskFirewallConfig
 from app.accounting import AccountingConfig,AccountingService
 from app.accounting.models import VaultSnapshot
 from app.accounting.pnl import to_pnl_drawdown
@@ -86,6 +86,10 @@ LEDGER_RESULT_LIMIT = 500
 COORDINATED_ACTIVE_ORDER_LIMIT = 100
 
 
+class SimulationFrameEvidenceLimitError(ValueError):
+    """A coordinated session cannot retain complete frame evidence."""
+
+
 @dataclass(frozen=True, slots=True)
 class SimulationFrameState:
     sequence: int
@@ -111,10 +115,21 @@ class SimulationFrameProposal:
 class SimulationFrameCompletion:
     state: SimulationFrameState
     quotes: tuple[QuoteLevel, ...]
-    authorization_fingerprint: str
-    local_risk_state: str
-    agent_fingerprint: str
+    authorization: FinalQuoteAuthorization
+    risk_decision: RiskDecision
     risk_reason: str | None
+
+    @property
+    def authorization_fingerprint(self) -> str:
+        return self.authorization.authorization_fingerprint
+
+    @property
+    def local_risk_state(self) -> str:
+        return self.authorization.risk_state.value
+
+    @property
+    def agent_fingerprint(self) -> str:
+        return self.authorization.agent_fingerprint
 
 
 def _restrict_quotes(
@@ -223,8 +238,10 @@ class SimulationEngine:
             raise ValueError("research profile must match dataset and strategy precision")
 
         generalized_paper = generalized_profile is not None
-        if coordinated and (not generalized_paper or len(frames) * strategy.levels_per_side * 2 > CLOSED_ORDER_LIMIT):
-            raise ValueError("coordinated simulation requires a bounded generalized PAPER order workload")
+        if coordinated and not generalized_paper:
+            raise ValueError("coordinated simulation requires generalized PAPER")
+        if coordinated and len(frames) * strategy.levels_per_side * 2 > CLOSED_ORDER_LIMIT:
+            raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the retained order limit")
         if minimum_order_notional is not None and (not generalized_paper
                 or not minimum_order_notional.is_finite() or minimum_order_notional <= 0):
             raise ValueError("minimum order notional requires a generalized PAPER profile")
@@ -329,6 +346,7 @@ class SimulationEngine:
         async def coordinated_authority(request: OrderRequest):
             nonlocal restriction
             if await simulation_authority() is False:
+                restriction = "AUTHORIZATION_RETIRED_AFTER_FILL"
                 return False
             key = (request.side, request.level_index, request.price, request.size)
             quote = next((q for q in current_quotes if (q.side, q.level_index, q.price, q.size) == key), None)
@@ -347,9 +365,9 @@ class SimulationEngine:
             frame: SimulationFrame, open_orders: list[StrategyOrder], vault: VaultSnapshot,
         ) -> SimulationFrameState:
             if len(open_orders) > COORDINATED_ACTIVE_ORDER_LIMIT:
-                raise ValueError("coordinated simulation exceeds the active order evidence limit")
+                raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the active order evidence limit")
             if accounting.ledger.version > LEDGER_RESULT_LIMIT or paper.fills.retired_count:
-                raise ValueError("coordinated simulation exceeds the retained accounting evidence limit")
+                raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the retained accounting evidence limit")
             margin = None
             if research_risk_model is not None:
                 try:
@@ -572,8 +590,8 @@ class SimulationEngine:
                 yield SimulationFrameCompletion(
                     state=frame_state(frame, existing_after, vault_after),
                     quotes=tuple(quote.model_copy(deep=True) for quote in authorized),
-                    authorization_fingerprint=authorization.authorization_fingerprint,
-                    local_risk_state=risk_decision.state.value, agent_fingerprint=agent_decision.fingerprint,
+                    authorization=authorization.model_copy(update={"created_at": frame.timestamp}),
+                    risk_decision=risk_decision,
                     risk_reason=restriction,
                 )
 
