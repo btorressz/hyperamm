@@ -23,7 +23,7 @@ RESEARCH_WRITES = ("/market-universe/advisory", "/market-universe/market-summari
 VITE = """
 import { createServer } from 'vite';
 const [backend, frontend] = process.argv.slice(1);
-const server = await createServer({server: {
+const server = await createServer({optimizeDeps: {include: ['react/jsx-dev-runtime']}, server: {
   host: '127.0.0.1', port: Number(frontend), strictPort: true, watch: null, hmr: false,
   proxy: {'/api': 'http://127.0.0.1:' + backend,
           '/ws': {target: 'ws://127.0.0.1:' + backend, ws: true}}

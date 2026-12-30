@@ -23,7 +23,8 @@ def fixture_app():
     journal = Path(os.environ["PHASE1641_FIXTURE_ROOT"]).parent / "journal"
     journal.mkdir(mode=0o700, exist_ok=True)
     os.environ["RESEARCH_STORE_ROOT"] = str(journal)
-    return paper.fixture_app(cache_seconds=120, audit4_hd=True, scoped_explorer=True,
+    return paper.fixture_app(cache_seconds=int(os.environ.get("PHASE206_SCOPE_CACHE_SECONDS", "120")),
+                             audit4_hd=True, scoped_explorer=True,
                              provider_log=Path(os.environ["PHASE206_PROVIDER_LOG"]))
 
 

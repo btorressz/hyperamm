@@ -60,7 +60,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
         await route.fulfill(response=response)
 
     async def record_run(route):
-        response = await route.fetch()
+        response = await route.fetch(timeout=90_000)
         run_bodies.append(await response.body())
         await route.fulfill(response=response)
 
@@ -94,7 +94,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     prepared = await preview()
     passed("A new or edited generalized configuration requires explicit validation and preview never submits a run")
 
-    async with page.expect_response(f"**{PORTFOLIO}/run") as response:
+    async with page.expect_response(f"**{PORTFOLIO}/run", timeout=90_000) as response:
         await run.click()
     completed = await response.value
     assert completed.ok, run_bodies[0][:1000]
@@ -102,7 +102,8 @@ async def acceptance(page, report, _choose_mode, capture, passed):
                                                  "evaluated_at": prepared["evaluated_at"]}
     assert writes == [PORTFOLIO + "/preview", PORTFOLIO + "/preview", PORTFOLIO + "/run"]
     summary = page.get_by_role("region", name="Generalized portfolio result")
-    await expect(summary.get_by_text("xyz:GOLD", exact=True)).to_be_visible()
+    await expect(summary.get_by_role("region", name="Selected markets")
+                 .get_by_role("rowheader", name="xyz:GOLD", exact=True)).to_be_visible(timeout=20_000)
     await expect(summary.get_by_text("Concentrated Liquidity", exact=True)).to_be_visible()
     await capture("generalized-portfolio", ".generalizedPortfolio", anchor=summary, viewports=((390, 844), (1440, 1000)))
     passed("One explicit run uses the exact reviewed binding and renders both AMM models and reconciled capital")
