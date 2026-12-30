@@ -50,8 +50,8 @@
 | 19.5 | MERGED PR #115 | Independent Linux fault and restart checks, combined three-store lifecycle, parity and read-only review. [Phase 19 disposition](PHASE19_ACCEPTANCE.md) |
 | 20.0 and 20.1 | MERGED PR #116 | Official namespace inventory, bounded generations and server pagination, lazy metadata qualification and scoped Market Explorer browsing. [Architecture](PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](PHASE20_0_1_ACCEPTANCE.md) |
 | 20.2 and 20.3 | MERGED PR #117 | Derived scoped capability evidence and bounded selected context and book observations. [Architecture](PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md) · [Acceptance](PHASE20_2_3_ACCEPTANCE.md) |
-| 20.4 and 20.5 | DRAFT REVIEW | Scoped Generalized PAPER admission, both existing AMMs, editable asset-family presets and generation-independent historical receipts. [Architecture](PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](PHASE20_4_5_ACCEPTANCE.md) |
-| 20.6 | PLANNED | Market Explorer modernization. |
+| 20.4 and 20.5 | MERGED PR #118 | Scoped Generalized PAPER admission, both existing AMMs, editable asset-family presets and generation-independent historical receipts. [Architecture](PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](PHASE20_4_5_ACCEPTANCE.md) |
+| 20.6 | DRAFT REVIEW | Retained-market search and metadata filters, responsive Explorer, bounded page observations and selected capability and research evidence. [Acceptance](PHASE20_6_EXPLORER_ACCEPTANCE.md) |
 | 20.7 | PLANNED | Bounded repeatable public provider verification and wider instrument coverage matrix. |
 
 ## Phase 6 extension points

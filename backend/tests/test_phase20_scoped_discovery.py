@@ -10,6 +10,7 @@ from app.market_data.market_universe_discovery import (
     MAX_CONCURRENCY, MAX_JSON_DEPTH, MAX_NAMESPACES, MAX_PROVIDER_BYTES, MAX_SCOPED_ACQUISITIONS,
     MAX_SCOPED_GENERATIONS, MAX_SCOPED_RECORDS, MAX_SCOPED_WAITERS, DiscoveryFailure, MarketUniverseDiscovery,
 )
+from app.market_data.market_universe_scopes import MarketPageQuery
 from app.market_data.provider_budget import HyperliquidBudget
 from test_phase181_market_discovery import Provider, WireResponse, clock, meta, row, service, wire
 
@@ -34,6 +35,12 @@ async def test_large_inventory_and_records_traverse_without_authoritative_catalo
         assert first.qualified_count == 0
         assert provider.calls == [("perpDexs", "")]
         inventory_id = first.generation.generation_id
+        named = await discovery.namespace_inventory(
+            network=NETWORK, page_size=10, search="Builder69", expected_generation_id=inventory_id,
+        )
+        assert [(item.dex, item.provider_index) for item in named.records] == [("builder69", 1)]
+        assert named.total_count == named.retained_count == 71 and named.match_count == 1
+        assert provider.calls == [("perpDexs", "")]
         observed = []
         page = first
         while True:
@@ -51,6 +58,14 @@ async def test_large_inventory_and_records_traverse_without_authoritative_catalo
                 network=NETWORK, dex=entry.dex, inventory_generation_id=inventory_id, page_size=30,
             )
             generation = page.generation
+            initial_calls = len(provider.calls)
+            searched = await discovery.market_page(
+                network=NETWORK, dex=entry.dex, page_size=30, expected_generation_id=generation.generation_id,
+                query=MarketPageQuery(search="ASSET064", listing="LISTED"),
+            )
+            assert [item.metadata.identity.instrument_name for item in searched.records] == ["ASSET064"]
+            assert searched.total_count == searched.qualified_count == searched.retained_count == 65
+            assert searched.match_count == 1 and len(provider.calls) == initial_calls
             actual = []
             while True:
                 actual.extend(item.metadata.identity.instrument_name for item in page.records)

@@ -16,9 +16,20 @@ from playwright.async_api import async_playwright, expect
 paper = import_module("browser-phase182")
 audit = import_module("browser-audit3-accessibility")
 ROOT = paper.ROOT
-BASE = "http://127.0.0.1:5173"
+FRONTEND_PORT = os.environ.get("HYPERAMM_BROWSER_FRONTEND_PORT", "5173")
+BASE = f"http://127.0.0.1:{FRONTEND_PORT}"
 VIEWPORTS = ((390, 844), (768, 900), (1024, 768), (1440, 1000), (1920, 1080))
 RESEARCH_WRITES = ("/market-universe/advisory", "/market-universe/market-summaries")
+VITE = """
+import { createServer } from 'vite';
+const [backend, frontend] = process.argv.slice(1);
+const server = await createServer({server: {
+  host: '127.0.0.1', port: Number(frontend), strictPort: true, watch: null, hmr: false,
+  proxy: {'/api': 'http://127.0.0.1:' + backend,
+          '/ws': {target: 'ws://127.0.0.1:' + backend, ws: true}}
+}});
+await server.listen();
+"""
 
 
 async def run(args, profile, report, extension=None, extra_writes=()):
@@ -44,7 +55,7 @@ async def run(args, profile, report, extension=None, extra_writes=()):
         page.on("pageerror", lambda err: report["page_errors"].append(str(err)))
         page.on("request", lambda req: writes.append(req.url.removeprefix(BASE))
                 if req.method in {"POST", "PUT", "PATCH", "DELETE"} else None)
-        await paper.wait_for_fixture(page)
+        await paper.wait_for_fixture(page, BASE)
         await page.goto(BASE + "/#/markets")
         modes = page.get_by_role("group", name="Workspace mode")
 
@@ -473,16 +484,18 @@ def run_suite(args, extension=None, *, backend_app="browser-phase182:fixture_app
               "workflows": [], "viewports": [], "screenshots": [], "axe": [], "page_errors": [], "writes": []}
     environment = {**os.environ, "MARKET_DATA_MODE": "DEMO", "EXECUTION_MODE": "PAPER",
                    "ENABLE_HYPERLIQUID_TESTNET_ORDERS": "false", "LIVE_OBSERVATIONS_ENABLED": "false",
-                   "LIVE_STREAMS_ENABLED": "false", "REDIS_ENABLED": "false"}
+                   "LIVE_STREAMS_ENABLED": "false", "REDIS_ENABLED": "false",
+                   "CORS_ORIGINS": BASE}
     processes = []
+    backend_port = os.environ.get("HYPERAMM_BROWSER_BACKEND_PORT", "8000")
     try:
         with TemporaryDirectory(dir=args.output.resolve()) as scratch, ExitStack() as logs:
             environment["PHASE1641_FIXTURE_ROOT"] = str(Path(scratch) / "replay")
             try:
                 for directory, command in (
                     ("backend", [args.python, "-m", "uvicorn", backend_app, "--factory",
-                                 "--app-dir", str(ROOT / "frontend/tests"), "--host", "127.0.0.1", "--port", "8000"]),
-                    ("frontend", ["node", "node_modules/vite/bin/vite.js", "--host", "127.0.0.1", "--strictPort"]),
+                                 "--app-dir", str(ROOT / "frontend/tests"), "--host", "127.0.0.1", "--port", backend_port]),
+                    ("frontend", ["node", "--input-type=module", "-e", VITE, backend_port, FRONTEND_PORT]),
                 ):
                     log = logs.enter_context((args.output / f"{directory}.log").open("w"))
                     processes.append(subprocess.Popen(command, cwd=ROOT / directory,

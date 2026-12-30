@@ -12,7 +12,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False):
+def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False, provider_log=None):
     from app.main import app
     from app.agents.advisory_coordinator import AdvisoryCoordinator
     from app.market_data.advisory_market_observations import _epoch_ms
@@ -36,6 +36,9 @@ def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False):
         if scoped_explorer and dex == "broken":
             raise DiscoveryFailure("NETWORK_ERROR")
         if scoped_explorer and dex.startswith("wide"):
+            if dex == "wide64":
+                return {"universe": [row(f"{dex}:ASSET{index:03d}", 2 + index % 3)
+                                     for index in reversed(range(132))], "collateralToken": 1}
             return {"universe": [row(f"{dex}:MARKET", 3)], "collateralToken": 1}
         if dex == "missing":
             return {"universe": [row("missing:GOLD", 3)]}
@@ -67,7 +70,8 @@ def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False):
     def summary_provider(method, dex, deadline):
         if scoped_explorer and method == "l2Book":
             return {"coin": dex, "time": _epoch_ms(utcnow()),
-                    "levels": [[{"px": "65012", "sz": "1.25"}], [{"px": "65013", "sz": "2.5"}]]}
+                    "levels": [[{"px": "65012", "sz": "1.25"}],
+                               [] if dex == "xyz:GOLD" else [{"px": "65013", "sz": "2.5"}]]}
         assert method == "metaAndAssetCtxs"
         metadata = provider("meta", dex, deadline)
         if dex == "missing":
@@ -86,15 +90,26 @@ def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False):
 
     original = app.router.lifespan_context
 
+    def count_requests(client):
+        if provider_log is None:
+            return client
+
+        def counted(method, dex, deadline):
+            with provider_log.open("a") as log:
+                log.write(json.dumps((method, dex)) + "\n")
+            return client(method, dex, deadline)
+
+        return counted
+
     @asynccontextmanager
     async def lifespan(instance):
         async with original(instance):
             previous = instance.state.market_universe_discovery
-            discovery = MarketUniverseDiscovery(enabled=True, network="MAINNET", client=provider,
+            discovery = MarketUniverseDiscovery(enabled=True, network="MAINNET", client=count_requests(provider),
                                                 cache_seconds=cache_seconds)
             previous_advisory = instance.state.advisory_coordinator
             previous_summary = instance.state.market_summary_observations
-            summaries = MarketSummaryObservations("MAINNET", client=summary_provider)
+            summaries = MarketSummaryObservations("MAINNET", client=count_requests(summary_provider))
             instance.state.market_summary_observations = summaries
             advisory = AdvisoryCoordinator(discovery)
             advisory._observations._client.request = public
@@ -140,11 +155,11 @@ async def testnet_catalog(route):
     await route.fulfill(response=response, json=wire)
 
 
-async def wait_for_fixture(page):
+async def wait_for_fixture(page, origin="http://127.0.0.1:5173"):
     async with asyncio.timeout(20):
         while True:
             try:
-                if (await page.request.get("http://127.0.0.1:5173/api/v1/health", timeout=1000)).ok:
+                if (await page.request.get(f"{origin}/api/v1/health", timeout=1000)).ok:
                     return
             except Exception:
                 pass

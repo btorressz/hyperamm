@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 20.4 and 20.5
+## Unreleased · Phase 20.6
+
+- Search retained namespace names and market metadata across pages, and browse results with generation-bound filters, ordering and coverage counts.
+- Provide responsive results with explicit page observations, selected book and capability decisions, lifecycle and financial-source inspection, and the existing Generalized PAPER handoff. [Explorer acceptance](docs/PHASE20_6_EXPLORER_ACCEPTANCE.md)
+
+## Phase 20.4 and 20.5 · merged PR #118
 
 - Open Generalized PAPER from a qualified Core or HIP-3 selection and validate the selected scope through preflight and worker start.
 - Add editable hypothetical asset-family presets for both existing AMMs and retain accepted scoped evidence in the research journal. [Architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_4_5_ACCEPTANCE.md)
