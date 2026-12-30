@@ -1,6 +1,7 @@
 """Run scoped observations through the shared bounded HTTPS transport."""
 import asyncio
 from collections import Counter
+from datetime import timedelta
 import json
 from threading import Event, Lock
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from requests.exceptions import Timeout
 
 from app.api.market_universe import router
 from app.market_data import market_summaries as summaries
-from app.market_data.market_universe_discovery import DiscoveryFailure, MarketUniverseDiscovery
+from app.market_data.market_universe_discovery import MAX_SCOPED_GENERATIONS, DiscoveryFailure, MarketUniverseDiscovery
 from app.market_data.models import MarketDataMode
 from app.market_data.provider_budget import HyperliquidBudget
 from app.strategy.models import ExecutionMode
@@ -35,6 +36,7 @@ class ScopedResources:
                                                         timer=lambda: clock.seconds)
         self.provider = SummaryProvider()
         self.calls = Counter()
+        self.transport_timeouts = {}
         self.lock = Lock()
         self.active = self.peak = 0
         self.on_send = None
@@ -48,6 +50,7 @@ class ScopedResources:
         assert options["stream"] is True and 0 < options["timeout"] <= 5
         with self.lock:
             self.calls[operation, selector] += 1
+            self.transport_timeouts[operation, selector] = options["timeout"]
             self.active += 1
             self.peak = max(self.active, self.peak)
         try:
@@ -209,6 +212,69 @@ async def test_shared_429_backoff_and_provider_timeout_are_independent_of_catalo
     timed, = (await host.request(hip3)).results
     assert timed.context.error == "TIMEOUT" and timed.context.mark_price is None
     assert host.budget.metrics()["counts"]["summary", "metaAndAssetCtxs", "charged_weight"] == 40
+
+
+async def test_book_uses_the_remaining_scoped_request_deadline(setup):
+    host = setup()
+    hip3, = await host.selections("xyz")
+
+    def spend_most_of_deadline(operation, _):
+        if operation == "metaAndAssetCtxs":
+            host.clock.advance(5.5)
+
+    host.on_send = spend_most_of_deadline
+    result, = (await host.request(hip3, include_book=True)).results
+    assert result.context.status == result.book.status == "CURRENT"
+    assert host.transport_timeouts["metaAndAssetCtxs", "xyz"] == 5
+    assert host.transport_timeouts["l2Book", "xyz:BTC"] == 0.5
+
+
+async def test_late_context_cannot_retire_or_overwrite_replacement_generation(setup):
+    host = setup()
+    old, = await host.selections("xyz")
+    entered, release = Event(), Event()
+
+    def block_first_context(operation, selector):
+        if (operation, selector) == ("metaAndAssetCtxs", "xyz") and host.calls[operation, selector] == 1:
+            entered.set()
+            assert release.wait(5)
+
+    host.on_send = block_first_context
+    pending = asyncio.create_task(host.request(old))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        # Retire the old scope on the evidence clock while its provider request
+        # still has time to finish on the monotonic transport clock.
+        host.clock.now += timedelta(seconds=61)
+        host.provider.markets["xyz"]["universe"][0]["szDecimals"] = 3
+        current, = await host.selections("xyz")
+        assert current.generation_id != old.generation_id
+        response, = (await host.request(current)).results
+        assert response.context.status == "CURRENT"
+    finally:
+        release.set()
+    with pytest.raises(DiscoveryFailure, match="^METADATA_CHANGED$"):
+        await pending
+    assert (old.generation_id, "xyz") not in host.owner._cache
+    latest, = (await host.request(current)).results
+    assert latest.context == response.context
+    assert host.calls["metaAndAssetCtxs", "xyz"] == 2
+
+
+async def test_evicted_generation_cannot_publish_cached_context_or_book(setup):
+    host = setup()
+    dexes = [f"builder{i:02d}" for i in range(MAX_SCOPED_GENERATIONS + 1)]
+    host.provider.inventory.extend({"name": dex} for dex in dexes)
+    host.provider.markets.update({dex: meta(row(f"{dex}:BTC")) for dex in dexes})
+    old, = await host.selections(dexes[0])
+    result, = (await host.request(old, include_book=True)).results
+    assert result.context.status == result.book.status == "CURRENT"
+    await host.selections(*dexes[1:])
+    assert len(host.discovery._scoped_generations) == MAX_SCOPED_GENERATIONS
+    before = host.calls.copy()
+    with pytest.raises(DiscoveryFailure, match="^GENERATION_EXPIRED$"):
+        await host.request(old, include_book=True)
+    assert host.calls == before
 
 
 def api(host, *, recovered=False):
