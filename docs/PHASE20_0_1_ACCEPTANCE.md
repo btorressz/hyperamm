@@ -23,6 +23,10 @@ Frozen `main` is `57b5b57f56f92215f174522b2eec7c2ded8e3ac0`, the merge of PR #11
 
 ## Local regression and browser checks
 
+The complete candidate backend suite passed 4,473 tests in 864.52 seconds with zero failures or skips. It used CPython 3.12.14 and `pytest -n 3 --dist loadfile -q -rs --tb=short` on Linux. Frozen main ran `pytest -q -rs --tb=short` in the same environment, with 4,434 passed, one HEAD fallback failure and zero skips in 2,380.25 seconds. Six baseline warnings covered the Starlette TestClient deprecation, three advisory-test Pydantic deprecations, one deliberate malformed portfolio serializer warning and a scikit-learn deprecation. The candidate reported eight warnings because each of its three workers imported TestClient.
+
+The candidate wheel built and passed a DEMO lifespan smoke from outside the checkout. Health, the disabled scoped endpoints, HEAD rejection and graceful shutdown passed, and `pip check` found no broken requirements.
+
 The focused backend run passed 130 tests with one Starlette TestClient/httpx deprecation warning. It covers the scoped owner, metadata lifecycle, API compatibility, shared provider admission and predecessor discovery and financial metadata tests. A final focused run passed 57 tests with the same warning after adding the process-restart cursor case.
 
 The locked frontend install, typecheck and Vite production build passed. The frontend suite passed 972 tests with zero failures or skips, compared with 969 on frozen main. Vite repeated the existing React Query directive and chunk-size warnings. npm repeated the esbuild install-script notice.
