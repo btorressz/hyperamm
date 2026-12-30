@@ -42,8 +42,9 @@ from app.market_data.market_universe_contracts import (
     evaluate_discovery,
 )
 from app.market_data.market_universe_scopes import (
-    DEFAULT_PAGE_SIZE, MAX_INVENTORY_NAMESPACES, MAX_PAGE_SIZE, SCOPED_SCHEMA_VERSION,
-    Cursor, DiscoveryGeneration, InventoryIssues, NamespaceInventoryPage, NamespaceInventoryRecord,
+    DEFAULT_PAGE_SIZE, MAX_INVENTORY_NAMESPACES, MAX_PAGE_SIZE, MAX_SCOPED_GENERATIONS, MAX_SCOPED_RECORDS,
+    SCOPED_SCHEMA_VERSION, Cursor, DiscoveryGeneration, InventoryIssues, MarketPageQuery,
+    NamespaceInventoryPage, NamespaceInventoryRecord, QueryCursor,
     ScopedFailure,
     ScopedFinancialMetadata, ScopedMarketLookup, ScopedMarketPage, ScopedMarketRecord,
     decode_cursor, encode_cursor,
@@ -63,8 +64,6 @@ RATE_LIMIT_BACKOFF = 30
 RESPONSE_VERSION = "phase181-v1"
 MAX_SCOPED_ACQUISITIONS = 6
 MAX_SCOPED_WAITERS = 48
-MAX_SCOPED_GENERATIONS = 16
-MAX_SCOPED_RECORDS = 3 * MAX_CATALOG_RECORDS
 SCOPED_FAILURE_SECONDS = 5
 SCOPED_FINANCIAL_SECONDS = 6
 SCOPED_FINANCIAL_KEY = ("spotMeta", None)
@@ -945,43 +944,54 @@ class MarketUniverseDiscovery:
             return "GENERATION_EXPIRED"
         return captured
 
-    def _scope_cursor(self, value, network, scope, dex, page_size):
+    def _scope_cursor(self, value, network, scope, dex, page_size, query):
         cursor = decode_cursor(value, self._cursor_secret)
-        if cursor is not None and (cursor.network, cursor.scope, cursor.dex, cursor.page_size) == (
-            network, scope, dex, page_size,
+        if cursor is not None and (cursor.network, cursor.scope, cursor.dex, cursor.page_size,
+                                   getattr(cursor, "query", None)) == (
+            network, scope, dex, page_size, query,
         ):
             return cursor
         return None
 
-    def _scope_page(self, snapshot, page_size, offset, response_type, **fields):
-        evidence, records = snapshot.generation, snapshot.records
+    def _scope_slice(self, evidence, records, page_size, offset, query):
         end = offset + page_size
         continuation = None
         if end < len(records):
-            continuation = encode_cursor(Cursor(
+            binding = dict(
                 network=evidence.network, scope=evidence.scope, dex=evidence.dex,
                 generation=evidence.generation_id, inventory=evidence.inventory_generation_id,
                 page_size=page_size, offset=end,
-            ), self._cursor_secret)
+            )
+            token = Cursor(**binding) if query is None else QueryCursor(**binding, query=query)
+            continuation = encode_cursor(token, self._cursor_secret)
+        return records[offset:end], continuation
+
+    def _scope_page(self, snapshot, page_size, offset, response_type, *, matches, query, **fields):
+        evidence = snapshot.generation
+        records, continuation = self._scope_slice(evidence, matches, page_size, offset, query)
         status = ("UNAVAILABLE" if snapshot.error is not None else
                   "AVAILABLE" if evidence.inventory_complete else "PARTIAL")
+        retained = len(snapshot.records) if snapshot.error is None else None
         return response_type(
-            network=self.network, generation=evidence, status=status, records=records[offset:end],
+            network=self.network, generation=evidence, status=status, records=records,
             next_cursor=continuation, error=snapshot.error,
-            total_count=len(records) if evidence.records_complete else None,
-            qualified_count=len(records) if evidence.namespace_metadata_complete else 0,
+            total_count=retained if evidence.records_complete else None,
+            qualified_count=len(snapshot.records) if evidence.namespace_metadata_complete else 0,
+            retained_count=retained, match_count=len(matches) if snapshot.error is None else None,
             page_complete=snapshot.error is None, **fields,
         )
 
     async def namespace_inventory(self, *, network: Network, page_size: int = DEFAULT_PAGE_SIZE,
-                                  cursor: str | None = None,
+                                  cursor: str | None = None, search: str = "",
                                   expected_generation_id: str | None = None) -> NamespaceInventoryPage:
         response_type = NamespaceInventoryPage
         error = self._scope_error(network)
         if error is not None:
             return self._scope_failure(network, error, response_type)
+        search = search.strip().casefold()
+        query = stable_fingerprint(search) if search else None
         if cursor is not None:
-            token = self._scope_cursor(cursor, network, "NAMESPACE_INVENTORY", None, page_size)
+            token = self._scope_cursor(cursor, network, "NAMESPACE_INVENTORY", None, page_size, query)
             if token is None or (expected_generation_id is not None and expected_generation_id != token.generation):
                 return self._scope_failure(network, "INVALID_CURSOR", response_type)
             snapshot = self._inventory
@@ -1002,7 +1012,10 @@ class MarketUniverseDiscovery:
             if snapshot.generation is None:
                 return self._scope_failure(network, snapshot.error, response_type)
             offset = 0
-        return self._scope_page(snapshot, page_size, offset, response_type, inventory_issues=snapshot.issues)
+        matches = (tuple(row for row in snapshot.records if search in (row.dex or "core").casefold())
+                   if search else snapshot.records)
+        return self._scope_page(snapshot, page_size, offset, response_type, matches=matches, query=query,
+                                inventory_issues=snapshot.issues)
 
     async def _capture_namespace(self, deadline, waiters, dex, inventory):
         try:
@@ -1123,13 +1136,18 @@ class MarketUniverseDiscovery:
 
     async def market_page(self, *, network: Network, dex: str = "", inventory_generation_id: str | None = None,
                           page_size: int = DEFAULT_PAGE_SIZE, cursor: str | None = None,
-                          expected_generation_id: str | None = None) -> ScopedMarketPage:
+                          expected_generation_id: str | None = None,
+                          query: MarketPageQuery = MarketPageQuery()) -> ScopedMarketPage:
         response_type = ScopedMarketPage
         error = self._scope_error(network)
         if error is not None:
             return self._scope_failure(network, error, response_type)
+        fingerprint = query.fingerprint()
+        if query.coverage == "RETAINED":
+            return self._retained_market_page(network, inventory_generation_id, page_size, cursor,
+                                              expected_generation_id, query, fingerprint)
         if cursor is not None:
-            token = self._scope_cursor(cursor, network, "NAMESPACE_METADATA", dex, page_size)
+            token = self._scope_cursor(cursor, network, "NAMESPACE_METADATA", dex, page_size, fingerprint)
             if (token is None or (inventory_generation_id is not None and inventory_generation_id != token.inventory)
                     or (expected_generation_id is not None and expected_generation_id != token.generation)):
                 return self._scope_failure(network, "INVALID_CURSOR", response_type)
@@ -1144,7 +1162,56 @@ class MarketUniverseDiscovery:
             if isinstance(snapshot, str):
                 return self._scope_failure(network, snapshot, response_type)
             offset = 0
-        return self._scope_page(snapshot, page_size, offset, response_type)
+        matches = query.select(snapshot.records) if fingerprint is not None else snapshot.records
+        return self._scope_page(snapshot, page_size, offset, response_type, matches=matches, query=fingerprint)
+
+    def _retained_market_page(self, network, inventory_id, page_size, cursor, expected, query, fingerprint):
+        """Search the currently usable scope set without acquiring or copying it to another store."""
+        response_type = ScopedMarketPage
+        token = None
+        if cursor is not None:
+            token = self._scope_cursor(cursor, network, "RETAINED_MARKETS", None, page_size, fingerprint)
+            if (token is None or (inventory_id is not None and token.inventory != inventory_id)
+                    or (expected is not None and token.generation != expected)):
+                return self._scope_failure(network, "INVALID_CURSOR", response_type)
+            expected = token.generation
+
+        inventory = self._inventory.generation if self._active(self._inventory) else None
+        parent = inventory.generation_id if inventory is not None else None
+        if inventory_id is not None and inventory_id != parent:
+            return self._scope_failure(network, "GENERATION_EXPIRED", response_type)
+
+        scopes = sorted((snapshot for (owner, _), snapshot in self._scoped_generations.items()
+                         if owner == parent and snapshot.error is None and self._active(snapshot)),
+                        key=lambda snapshot: snapshot.generation.dex)
+        searched = tuple(snapshot.generation for snapshot in scopes)
+        source = stable_fingerprint((parent, tuple(scope.generation_id for scope in searched)))
+        generation_id = source[:32]
+        if expected is not None and (expected != generation_id or not (searched or inventory)):
+            return self._scope_failure(network, "GENERATION_EXPIRED", response_type)
+
+        evidence = None
+        bounds = (*searched, inventory) if inventory is not None else searched
+        if bounds:
+            evidence = DiscoveryGeneration(
+                generation_id=generation_id, inventory_generation_id=parent,
+                inventory_fingerprint=inventory.source_fingerprint if inventory is not None else None,
+                inventory_observed_at=inventory.observed_at if inventory is not None else None,
+                source_fingerprint=source, network=network, scope="RETAINED_MARKETS", dex=None,
+                observed_at=min((scope.observed_at for scope in searched), default=None),
+                created_at=max(scope.created_at for scope in bounds), expires_at=min(scope.expires_at for scope in bounds),
+                lifecycle="INCOMPLETE", inventory_complete=inventory is not None and inventory.inventory_complete,
+                namespace_metadata_complete=None, records_complete=False,
+            )
+        canonical = tuple(sorted((record for snapshot in scopes for record in snapshot.records),
+                                 key=lambda record: record.metadata.identity.stable_key))
+        matches = query.select(canonical)
+        records, continuation = self._scope_slice(evidence, matches, page_size, token.offset if token else 0, fingerprint)
+        return response_type(
+            network=network, generation=evidence, status="PARTIAL", records=records, next_cursor=continuation,
+            qualified_count=len(canonical), retained_count=len(canonical), match_count=len(matches),
+            page_complete=True, searched_scopes=searched,
+        )
 
     async def market_metadata(self, *, network: Network, dex: str = "", instrument_name: str,
                               inventory_generation_id: str | None = None,
