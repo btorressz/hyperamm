@@ -60,6 +60,7 @@ export type PortfolioStressArm = {
   finance: {
     reporting_unit: FinancialUnit | null;
     markets: ArmMarket[];
+    collateral_valuation_history: {timestamp:string;unshocked_rate_equity:string|null;stressed_rate_equity:string|null;valuation_effect:string|null}[];
     risk: {decision: string; known_breaches: string[]};
   };
 };

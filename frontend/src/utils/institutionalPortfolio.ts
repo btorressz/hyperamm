@@ -54,10 +54,11 @@ export function exactComparison(a: string,b: string,difference: string) {
   return cmp(add(exact(b),neg(exact(a))),exact(difference))===0;
 }
 export function exactPositive(value: string) { try { return cmp(exact(value),zero)>0; } catch { return false; } }
-export function exactSum(values: string[]) {
-  const v=sum(values.map(exact)), negative=v.n<0n, digits=(negative?-v.n:v.n).toString().padStart(v.s+1,'0');
+function formatExact(v:Exact){
+  const negative=v.n<0n, digits=(negative?-v.n:v.n).toString().padStart(v.s+1,'0');
   return (negative?'-':'')+(v.s?digits.slice(0,-v.s)+'.'+digits.slice(-v.s):digits);
 }
+export function exactSum(values: string[]) { return formatExact(sum(values.map(exact))); }
 export function exactAtMost(a: string,b: string) { try { return cmp(exact(a),exact(b))<=0; } catch { return false; } }
 
 export interface PortfolioRiskObservation {
@@ -134,6 +135,24 @@ export function portfolioRiskHistory(preview: GeneralizedPortfolioPreview, frame
         capital?mul(capital,exact(limits.max_dex_exposure_fraction)):zero);
     return {sequence,timestamp,breaches,unavailable,restrictions,localHalts,partitionEquity};
   });
+}
+/** Comparable display series only when every partition has an explicit applicable valuation. */
+export function reportingEquity(preview:GeneralizedPortfolioPreview,row:PortfolioRiskObservation):string|null{
+  const reporting=preview.config.reporting;
+  if(!reporting)return null;
+  const values:Exact[]=[];
+  for(const part of preview.config.partitions){
+    const balance=row.partitionEquity[part.partition_id];
+    if(balance===undefined)return null;
+    if(same(part.unit,reporting.reporting_unit))values.push(exact(balance));
+    else {
+      const rate=reporting.conversions?.find(r=>same(r.source_unit,part.unit)&&same(r.target_unit,reporting.reporting_unit)&&
+        Date.parse(r.valuation_at)===Date.parse(row.timestamp));
+      if(!rate)return null;
+      values.push(mul(exact(balance),exact(rate.target_units_per_source_unit)));
+    }
+  }
+  return formatExact(sum(values));
 }
 export function summarizeObservedRisk(rows: PortfolioRiskObservation[]) {
   const last=rows.at(-1), current=new Set(last?.breaches??[]);

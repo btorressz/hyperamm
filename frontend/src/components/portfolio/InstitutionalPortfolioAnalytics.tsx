@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { GeneralizedPortfolioDraft, GeneralizedPortfolioPreview } from '../../types/generalizedPortfolio';
 import type { GeneralizedPortfolioStressResult } from '../../types/generalizedPortfolioStress';
-import { portfolioWorkload, portfolioRiskHistory, summarizeObservedRisk } from '../../utils/institutionalPortfolio';
+import { portfolioWorkload, portfolioRiskHistory, summarizeObservedRisk, reportingEquity } from '../../utils/institutionalPortfolio';
 import { exactDecimal } from '../../utils/orderView';
 import { HistoryChart } from '../HistoryChart';
 import { Metrics, Panel, StatusBanner } from '../TerminalPrimitives';
@@ -22,8 +22,9 @@ export function PortfolioWorkloadPanel({draft}:{draft:GeneralizedPortfolioDraft}
   </section>;
 }
 
-export function PortfolioRiskTimeline({preview,baseline,stressed,closingBaseline,closingStress,fitKey}:{
+export function PortfolioRiskTimeline({preview,baseline,stressed,closingBaseline,closingStress,fitKey,collateralHistory}:{
   preview:GeneralizedPortfolioPreview;baseline:unknown[];stressed?:unknown[];closingBaseline?:string;closingStress?:string;fitKey:string;
+  collateralHistory?:{timestamp:string;stressed_rate_equity:string|null}[];
 }){
   const [pool,setPool]=useState(preview.config.partitions[0]?.partition_id??'');
   const projection=useMemo(()=>{
@@ -32,19 +33,29 @@ export function PortfolioRiskTimeline({preview,baseline,stressed,closingBaseline
   },[preview,baseline,stressed]);
   if(!projection)return <StatusBanner>Complete retained frame evidence is unavailable for this historical projection.</StatusBanner>;
   const {a,b}=projection,part=preview.config.partitions.find(x=>x.partition_id===pool)??preview.config.partitions[0];
-  const points=a.map((row,i)=>({sequence:row.sequence,timestamp:row.timestamp,baseline:row.partitionEquity[part.partition_id]??null,
-    stressed:b?.[i]?.partitionEquity[part.partition_id]??null}));
-  const lines=[{key:'baseline',label:b?'Baseline equity':'Modeled equity',color:'#77aaff',unit:part.unit.symbol},
-    ...(b?[{key:'stressed',label:'Stress equity',color:'#f0b46b',unit:part.unit.symbol}]:[])];
+  const reporting=pool==='__reporting__'&&preview.config.reporting;
+  const shocked=new Map(collateralHistory?.map(row=>[Date.parse(row.timestamp),row.stressed_rate_equity])??[]);
+  const points=a.map((row,i)=>{
+    const after=b?.[i],time=Date.parse(row.timestamp);
+    return {sequence:row.sequence,timestamp:row.timestamp,
+      baseline:reporting?reportingEquity(preview,row):row.partitionEquity[part.partition_id]??null,
+      stressed:after?(reporting?(shocked.has(time)?shocked.get(time)??null:reportingEquity(preview,after)):
+        after.partitionEquity[part.partition_id]??null):null};
+  });
+  const chartUnit=reporting?reporting.reporting_unit.symbol:part.unit.symbol;
+  const lines=[{key:'baseline',label:b?'Baseline equity':'Modeled equity',color:'#77aaff',unit:chartUnit},
+    ...(b?[{key:'stressed',label:'Stress equity',color:'#f0b46b',unit:chartUnit}]:[])];
   const arms=[{label:b?'Baseline':'Run',rows:a,closing:closingBaseline},...(b?[{label:'Stress',rows:b,closing:closingStress}]:[])];
   return <Panel title="Scenario-wide risk and native equity" meta="RETAINED END-OF-FRAME EVIDENCE">
     <p>Observed end-of-frame deficits and configured exposure ceilings are separate from the server’s closing risk assessment.
       Local HALT and quote restrictions are recorded separately. This projection is informational, not a full intra-frame or liquidation assessment.</p>
     <div className="institutionalFields">
-      <label>Capital partition<select value={part.partition_id} onChange={e=>setPool(e.target.value)}>
+      <label>Equity view<select value={reporting?'__reporting__':part.partition_id} onChange={e=>setPool(e.target.value)}>
+        {preview.config.reporting&&<option value="__reporting__">Comparable reporting equity · {preview.config.reporting.reporting_unit.symbol}</option>}
         {preview.config.partitions.map(p=><option key={p.partition_id} value={p.partition_id}>{p.partition_id} · {p.unit.symbol}</option>)}</select></label>
     </div>
-    <HistoryChart points={points} lines={lines} axis="frame" fitKey={fitKey+':'+part.partition_id}/>
+    <p className="muted">{reporting?'Comparable values require complete timestamp-specific valuations. Gaps are not filled.':'Native partition equity; no aggregation across financial units.'}</p>
+    <HistoryChart points={points} lines={lines} axis="frame" fitKey={fitKey+':'+pool}/>
     {arms.map(arm=>{
       const summary=summarizeObservedRisk(arm.rows);
       return <section className="institutionalLeg" key={arm.label}>
@@ -101,5 +112,30 @@ export function PortfolioStressContributions({result}:{result:GeneralizedPortfol
         })}</tbody></table>
     </div>
     <p className="muted">Curve outcomes describe the actual selected model per leg; no counterfactual comparison between curves is inferred.</p>
+  </Panel>;
+}
+
+export function PortfolioCapturedSources({preview}:{preview:GeneralizedPortfolioPreview}){
+  return <Panel title="Captured research provenance" meta="SOURCE CONSISTENCY · NO ATTESTATION">
+    <p>Captured at {preview.evaluated_at}; preparation deadline {preview.valid_until}. Historical inspection does not confer current admission.</p>
+    <div className="tableWrap" role="region" tabIndex={0} aria-label="Captured market sources">
+      <table><thead><tr><th scope="col">Market</th><th scope="col">Namespace generation</th>
+        <th scope="col">Source observed</th><th scope="col">Engine</th><th scope="col">Valid until</th></tr></thead>
+        <tbody>{preview.legs.map(leg=><tr key={leg.source_fingerprint}><th scope="row">
+          {leg.identity.dex?leg.identity.dex+':':''}{leg.identity.instrument_name}</th><td><code>{leg.source.generation.generation_id}</code></td>
+          <td>{leg.source.record.metadata.observed_at}</td><td>{leg.simulation_engine_version}</td><td>{leg.valid_until}</td></tr>)}</tbody>
+      </table>
+    </div>
+    <details><summary>Configuration and source identities</summary>
+      <p className="portfolioIdentifier">Configuration <code>{preview.binding.configuration_fingerprint}</code></p>
+      <p className="portfolioIdentifier">Preview <code>{preview.binding.preview_fingerprint}</code></p>
+      {preview.legs.map(leg=><div key={leg.source_fingerprint} className="institutionalLeg">
+        <p>{leg.identity.instrument_name} · {leg.identity.dex||'Core'}</p>
+        <p className="portfolioIdentifier">Source <code>{leg.source_fingerprint}</code></p>
+        <p className="portfolioIdentifier">Metadata <code>{leg.source.record.metadata_fingerprint}</code></p>
+        <p className="portfolioIdentifier">Profile <code>{leg.profile_fingerprint}</code></p>
+      </div>)}
+    </details>
+    <p>Hypothetical PAPER only. Fingerprints bind captured evidence, not exchange-authenticated account data or future performance.</p>
   </Panel>;
 }

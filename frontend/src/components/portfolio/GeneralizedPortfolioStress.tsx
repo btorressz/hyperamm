@@ -7,7 +7,7 @@ import type { MarketUniverseIdentity } from '../../types/marketUniverse';
 import { marketUniverseKey } from '../../utils/marketUniverse';
 import { exactDecimal } from '../../utils/orderView';
 import { Metrics, Panel } from '../TerminalPrimitives';
-import { PortfolioRiskTimeline, PortfolioEvidenceExport, PortfolioStressContributions } from './InstitutionalPortfolioAnalytics';
+import { PortfolioRiskTimeline, PortfolioEvidenceExport, PortfolioStressContributions, PortfolioCapturedSources } from './InstitutionalPortfolioAnalytics';
 
 const words = (value: string) => value.toLowerCase().replaceAll('_', ' ');
 const name = (identity: MarketUniverseIdentity) => `${identity.dex ? `${identity.dex}:` : ''}${identity.instrument_name}`;
@@ -187,8 +187,10 @@ export function GeneralizedStressSummary({result, jobId, receiptId}: {result: Ge
       .filter(leg => agents.markets_with_more_portfolio_restrictions.includes(marketUniverseKey(leg.identity)))
       .map(leg => name(leg.identity)).join(', ')}</p>}
     <PortfolioRiskTimeline preview={preview} baseline={baseline.execution.frames} stressed={stressed.execution.frames}
-      closingBaseline={baseline.finance.risk.decision} closingStress={stressed.finance.risk.decision} fitKey={result.result_fingerprint}/>
+      closingBaseline={baseline.finance.risk.decision} closingStress={stressed.finance.risk.decision} fitKey={result.result_fingerprint}
+      collateralHistory={stressed.finance.collateral_valuation_history}/>
     <PortfolioStressContributions result={result}/>
+    <PortfolioCapturedSources preview={preview}/>
     <PortfolioEvidenceExport result={result} fingerprint={result.result_fingerprint}/>
     <MarketEvidence title="Baseline" rows={agents.baseline} arm={baseline}/>
     <MarketEvidence title="Stress" rows={agents.stressed} arm={stressed}/>

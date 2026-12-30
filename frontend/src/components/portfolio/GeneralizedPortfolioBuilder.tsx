@@ -118,6 +118,16 @@ export function GeneralizedPortfolioBuilder({text,change,disabled,onBusy}:{text:
       legs:draft.legs.map(l=>owners.some(a=>marketUniverseKey(a.instrument)===marketUniverseKey(l.identity))?
         {...l,assumptions:{...l.assumptions,paper_quote_per_partition_unit:null}}:l)});
   }
+  function updateLimit(field:'max_allocation_fraction'|'max_market_exposure_fraction'|'max_dex_exposure_fraction'|
+      'max_capital_utilization'|'max_leg_gross_exposure'|'max_portfolio_gross_exposure',value:string){
+    if(!draft)return;
+    const next:NonNullable<GeneralizedPortfolioDraft['risk_limits']>={...draft.risk_limits};
+    if(value)next[field]=value;else delete next[field];
+    if(next.max_leg_gross_exposure||next.max_portfolio_gross_exposure){
+      if(draft.reporting)next.exposure_unit=draft.reporting.reporting_unit;
+    }else delete next.exposure_unit;
+    edit({...draft,risk_limits:Object.keys(next).length?next:null});
+  }
   return <Panel title="Portfolio builder" meta="HYPOTHETICAL · EXPLICIT VALIDATION" className="institutionalBuilder">
     {invalidImport&&<StatusBanner tone="bad">The imported draft cannot be edited safely here. Correct it in advanced JSON.</StatusBanner>}
     <p>Choose retained Core or HIP-3 markets. Presets are operator-declared synthetic research, not trading eligibility.
@@ -243,6 +253,16 @@ export function GeneralizedPortfolioBuilder({text,change,disabled,onBusy}:{text:
           {bound&&<p className="muted">Source-bound risk/collateral is preserved; use advanced import to change its complete assumptions.</p>}
         </section>;
       })}
+      <h3>Research risk limits</h3>
+      <p className="muted">Fractions use 0–1. Monetary gross limits require a common declared reporting unit. Blank disables only that declared optional limit; the local firewall and partition constraints still apply.</p>
+      <div className="institutionalFields">
+        {([['max_allocation_fraction','Maximum allocation fraction'],['max_market_exposure_fraction','Market exposure / spendable capital'],
+          ['max_dex_exposure_fraction','DEX exposure / spendable capital'],['max_capital_utilization','Capital utilization ceiling'],
+          ['max_leg_gross_exposure','Per-leg gross exposure ceiling'],['max_portfolio_gross_exposure','Portfolio gross exposure ceiling']] as const).map(([field,caption])=>
+          <Money key={field} label={caption} value={draft.risk_limits?.[field]??''} change={v=>updateLimit(field,v)}/>)}
+      </div>
+      {(draft.risk_limits?.max_leg_gross_exposure||draft.risk_limits?.max_portfolio_gross_exposure)&&!draft.reporting&&
+        <StatusBanner tone="bad">Define a reporting unit before using monetary exposure limits.</StatusBanner>}
       <h3>Reporting valuations</h3>
       <p className="muted">Rates are explicit hypothetical target units per source unit at a modeled timestamp. No implicit parity or forward fill.</p>
       <label><input type="checkbox" checked={!!draft.reporting} onChange={e=>edit({...draft,reporting:e.target.checked?
@@ -254,7 +274,8 @@ export function GeneralizedPortfolioBuilder({text,change,disabled,onBusy}:{text:
         const available=units.filter(u=>!same(u,reporting.reporting_unit));
         return <>
           <label>Reporting unit<select value={JSON.stringify(reporting.reporting_unit)} onChange={e=>edit({...draft,
-            reporting:{...reporting,reporting_unit:JSON.parse(e.target.value) as Unit,conversions:[]}})}>
+            reporting:{...reporting,reporting_unit:JSON.parse(e.target.value) as Unit,conversions:[]},
+            risk_limits:draft.risk_limits?.exposure_unit?{...draft.risk_limits,exposure_unit:JSON.parse(e.target.value) as Unit}:draft.risk_limits})}>
             {units.map((unit,i)=><option key={i} value={JSON.stringify(unit)}>{name(unit)} · {unit.asset_reference??'hypothetical'}</option>)}</select></label>
           {(reporting.conversions??[]).map((rate,index)=>{
             const update=(patch:Partial<typeof rate>)=>edit({...draft,reporting:{...reporting,conversions:(reporting.conversions??[]).map((r,i)=>i===index?{...r,...patch}:r)}});

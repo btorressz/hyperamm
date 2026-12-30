@@ -12,7 +12,7 @@ import { researchPaperDefaults } from '../../utils/replayEvidence';
 import { Metrics, Panel, StatusBanner } from '../TerminalPrimitives';
 import { GeneralizedStressForm, GeneralizedStressSummary } from './GeneralizedPortfolioStress';
 import { GeneralizedPortfolioBuilder } from './GeneralizedPortfolioBuilder';
-import { PortfolioRiskTimeline, PortfolioEvidenceExport, PortfolioWorkloadPanel } from './InstitutionalPortfolioAnalytics';
+import { PortfolioRiskTimeline, PortfolioEvidenceExport, PortfolioWorkloadPanel, PortfolioCapturedSources } from './InstitutionalPortfolioAnalytics';
 import { portfolioWorkload } from '../../utils/institutionalPortfolio';
 
 const words = (value: string) => value.toLowerCase().replaceAll('_', ' ');
@@ -81,6 +81,7 @@ export function GeneralizedPortfolioSummary({ result, receiptId, jobId }: {
     ]}/>
     <Cohort preview={preview} execution={execution}/>
     <PortfolioRiskTimeline preview={preview} baseline={execution.frames} fitKey={result.result_fingerprint}/>
+    <PortfolioCapturedSources preview={preview}/>
     <PortfolioEvidenceExport result={result} fingerprint={result.result_fingerprint}/>
     <p className="portfolioIdentifier">Result fingerprint <code>{result.result_fingerprint}</code></p>
     {jobId && <p className="portfolioIdentifier">Research job <code>{jobId}</code></p>}
