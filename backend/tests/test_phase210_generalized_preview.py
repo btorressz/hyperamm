@@ -356,14 +356,30 @@ async def test_cancelled_acquisition_abandons_preview(portfolio, monkeypatch):
     assert (b"cache-control", b"no-store") in messages[0]["headers"]
 
 
-async def test_recovery_and_transport_reject_before_acquiring(portfolio):
+async def test_recovery_and_transport_reject_before_acquiring(portfolio, monkeypatch):
     draft = await portfolio_draft(portfolio)
+    preview = (await accepted(portfolio, draft)).model_dump(mode="json")
+    run_url = URL.replace("preview", "run")
+    run = {"config": preview["config"], "expected": preview["binding"], "evaluated_at": preview["evaluated_at"]}
     before = list(portfolio.provider.calls)
-    response = await portfolio.client.post(URL, content=b" " * 65_537)
-    assert response.status_code == 413 and response.headers["Cache-Control"] == "no-store"
-    assert (await portfolio.client.post(URL.replace("preview", "run"), json=draft)).status_code == 404
+
+    async def unexpected_admission(*args, **kwargs):
+        pytest.fail("rejected portfolio request reached research admission")
+
+    monkeypatch.setattr(portfolio.executor, "preflight", unexpected_admission)
+    monkeypatch.setattr(portfolio.executor, "execute", unexpected_admission)
+    for url in (URL, run_url):
+        response = await portfolio.client.post(url, content=b" " * 65_537)
+        assert response.status_code == 413
+        assert response.headers["Cache-Control"] == "no-store"
+
+    response = await portfolio.client.post(run_url, json=draft)
+    assert response.status_code == 422 and response.json() == {"detail": {"code": "CONFIGURATION_INVALID"}}
+    assert response.headers["Cache-Control"] == "no-store"
+
     portfolio.app.state.recovery_read_only = True
-    response = await portfolio.client.post(URL, json=draft)
-    assert response.status_code == 403 and response.json() == {"code": "RESTORE_REVIEW_REQUIRED"}
-    assert (await portfolio.client.head(URL)).status_code == 405
+    for url, payload in ((URL, draft), (run_url, run)):
+        response = await portfolio.client.post(url, json=payload)
+        assert response.status_code == 403 and response.json() == {"code": "RESTORE_REVIEW_REQUIRED"}
+        assert (await portfolio.client.head(url)).status_code == 405
     assert portfolio.provider.calls == before

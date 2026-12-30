@@ -1,17 +1,23 @@
 """Check actual quote admission, partial fills and native financial reconciliation."""
 from copy import deepcopy
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 from fractions import Fraction
 from types import SimpleNamespace
 
 import pytest
 
-from app.amm.models import AmmModel
+from app.amm.models import AmmModel, QuoteLevel
 from app.api.research_jobs import CompletionHeader
+from app.execution.models import Fill
+from app.execution.order_manager import OrderManager
 from app.execution.paper import PaperExecutionAdapter
+from app.execution.quote_reconciler import ReconcileActionType, reconcile_quotes
 from app.execution.research import PaperExecutionAssumptions
 from app.portfolio_research.execution import GeneralizedPortfolioExecutionResult
-from app.portfolio_research.generalized_execution import _capital, _constraint, convert_to_partition, execute_generalized_portfolio
+from app.portfolio_research.generalized_execution import (
+    _capital, _constraint, convert_to_partition, execute_generalized_portfolio, leg_fingerprint, restrict_quotes,
+)
 from app.portfolio_research.generalized_execution_models import PortfolioExecutionEvidence
 from app.portfolio_research.generalized_preview import _leg_assessment
 from app.recovery.journal import ResearchJournal
@@ -138,6 +144,92 @@ async def test_modeled_partial_fills_cancellations_fees_and_funding(portfolio, r
     assert result.partitions[0].equity == result.partitions[0].initial_capital + end.net_pnl
 
 
+async def test_shared_delayed_cancellation_reserves_remaining_partial_fills(portfolio, monkeypatch):
+    draft = await mixed_draft(portfolio)
+    draft["clock"].update(frame_count=30, interval_seconds=1)
+    draft["partitions"][0]["reservation_capacity"] = "6000"
+    for spec in draft["legs"]:
+        assumptions = spec["assumptions"]
+        assumptions.update(scenario="POSITIVE_FUNDING_STRESS", funding_rate="0.0003", movement_multiplier="3")
+        assumptions["economics"]["funding_interval_seconds"] = 4
+        assumptions["controls"]["max_distance_bps"] = "25"
+
+    observations, increasing_replacements = {}, set()
+    reconcile = OrderManager.reconcile_locked
+    submit = PaperExecutionAdapter.submit_orders
+
+    async def observe(manager, market, desired, price_tolerance, size_tolerance, **kwargs):
+        adapter = manager.execution
+        opening = await adapter.get_open_orders()
+        for action in reconcile_quotes(desired, opening, price_tolerance, size_tolerance):
+            if action.action == ReconcileActionType.REPLACE:
+                old, quote = action.existing, action.desired
+                if old.filled_size and (quote.price > old.price or quote.size > old.size - old.filled_size):
+                    increasing_replacements.add(market)
+        actions = await reconcile(manager, market, desired, price_tolerance, size_tolerance, **kwargs)
+        closing = tuple(order.model_copy(deep=True) for order in await adapter.get_open_orders())
+        observations[market, adapter.clock()] = closing, adapter.pending_cancellation_deadlines
+        return actions
+
+    async def check_no_overlap(adapter, requests):
+        occupied = {(order.side, order.level_index) for order in await adapter.get_open_orders()}
+        assert all((request.side, request.level_index) not in occupied for request in requests)
+        return await submit(adapter, requests)
+
+    monkeypatch.setattr(OrderManager, "reconcile_locked", observe)
+    monkeypatch.setattr(PaperExecutionAdapter, "submit_orders", check_no_overlap)
+    execution = PaperExecutionAssumptions(mode="MODELED_CROSSING", depth_sensitive=True,
+                                          max_fill_fraction="0.5", cancel_latency_ms=3000)
+    preview = await accepted(portfolio, draft)
+    output = await coordinated(preview, execution)
+    assert increasing_replacements
+
+    histories = []
+    for leg in output.legs:
+        created_at = {order["client_order_id"]: datetime.fromisoformat(order["created_at"])
+                      for order in leg.simulation.orders}
+        histories.append([(fill, created_at[fill.client_order_id])
+                          for fill in map(Fill.model_validate, leg.simulation.fills)])
+    pending_markets, partially_filled_pending, rested_before_risk = set(), False, False
+    for frame in output.frames:
+        shared_reserved = Fraction(0)
+        for leg, detail, history in zip(output.legs, frame.legs, histories, strict=True):
+            orders, pending = observations[detail.market_key, frame.timestamp]
+            assert set(pending) <= {order.client_order_id for order in orders}
+            assert all(deadline > frame.timestamp for deadline in pending.values())
+            if pending:
+                pending_markets.add(detail.market_key)
+                partially_filled_pending |= any(order.filled_size for order in orders if order.client_order_id in pending)
+            remainder = sum(Fraction(order.price) * (Fraction(order.size) - Fraction(order.filled_size))
+                            for order in orders)
+            if leg.allocation.partition_id == "core":
+                assert Fraction(detail.ending.reserved_quote_capital) == remainder
+                shared_reserved += remainder
+
+            applicable = [fill for fill, created_at in history
+                          if created_at < frame.timestamp and fill.timestamp <= frame.timestamp]
+            position = sum(Fraction(fill.size) * (1 if fill.side == "BID" else -1) for fill in applicable)
+            assert Fraction(detail.risk_position_base) == position
+            rested_before_risk |= any(fill.timestamp == frame.timestamp for fill in applicable)
+        assert Fraction(frame.partitions[0].reserved_quote_capital) == shared_reserved <= 6000
+    assert len(pending_markets) == 3 and partially_filled_pending and rested_before_risk
+    assert any(decision.reason == "RESERVATION_CAPACITY" for frame in output.frames
+               for leg in frame.legs for decision in leg.decisions)
+
+    original = output.legs[0]
+    key, deadline = next(iter(original.simulation.pending_cancellation_deadlines.items()))
+    delayed = original.simulation.pending_cancellation_deadlines | {key: deadline + timedelta(seconds=1)}
+    for pending in ({}, delayed):
+        simulation = original.simulation.model_copy(update={"pending_cancellation_deadlines": pending})
+        leg = original.model_copy(update={
+            "simulation": simulation,
+            "result_fingerprint": leg_fingerprint(original.paper_binding, simulation, original.research_risk),
+        })
+        altered = output.model_copy(update={"legs": (leg, *output.legs[1:])})
+        with pytest.raises(ValueError, match="portfolio pending cancellations do not reconcile"):
+            altered.verify(preview, execution)
+
+
 async def test_missing_common_value_restricts_portfolio_at_decision_time(portfolio):
     draft = await mixed_draft(portfolio)
     draft["risk_limits"] = {"exposure_unit": draft["reporting"]["reporting_unit"], "max_portfolio_gross_exposure": "30000"}
@@ -153,6 +245,41 @@ async def test_missing_common_value_restricts_portfolio_at_decision_time(portfol
     leg_only = await coordinated(await accepted(portfolio, draft))
     assert any(leg.authorized_quotes for frame in leg_only.frames[1:] for leg in frame.legs[:2])
     assert not any(frame.legs[2].authorized_quotes for frame in leg_only.frames[1:])
+
+
+async def test_unvalued_openings_blocked_while_inventory_can_reduce(portfolio):
+    draft = await mixed_draft(portfolio)
+    draft["risk_limits"] = {
+        "exposure_unit": draft["reporting"]["reporting_unit"],
+        "max_leg_gross_exposure": "30000",
+        "max_portfolio_gross_exposure": "30000",
+        "max_market_exposure_fraction": "0.3",
+        "max_dex_exposure_fraction": "0.3",
+    }
+    preview = await accepted(portfolio, draft)
+    index = 2
+    timestamp = preview.config.clock.frame_times()[1]
+    vault = SimpleNamespace(position_base=Decimal(2), mark_price=Decimal(100),
+                            equity_quote=Decimal(35000), net_pnl_quote=Decimal(0))
+    resting = SimpleNamespace(side="ASK", level_index=0, price=Decimal(101),
+                              size=Decimal(2), filled_size=Decimal(1), status="PARTIALLY_FILLED")
+    state = SimpleNamespace(vault=vault, timestamp=timestamp, orders=(resting,), submitted_order_count=1, fill_count=1)
+    curve = preview.config.legs[index].assumptions.controls.amm_model
+    reducing = QuoteLevel(side="ASK", level_index=1, price=Decimal(102), size=Decimal(1),
+                          source_model=curve, distance_bps=2)
+    crosses_through_flat = reducing.model_copy(update={"level_index": 2, "price": Decimal(103)})
+    opens_long = reducing.model_copy(update={"side": "BID", "price": Decimal(99)})
+    quotes = (reducing, opens_long, crosses_through_flat)
+    capital = [None, None, None]  # The HIP-3 leg occupies its own capital partition.
+    approved, decisions = restrict_quotes(preview, index, state, quotes, capital, None, Decimal(10))
+    assert approved == (reducing,)
+    assert [row.reason for row in decisions] == [None, "VALUATION_UNAVAILABLE", "VALUATION_UNAVAILABLE"]
+
+    vault.equity_quote = Decimal(-1)
+    vault.net_pnl_quote = Decimal(-35001)
+    approved, decisions = restrict_quotes(preview, index, state, quotes, capital, None, Decimal(10))
+    assert not approved
+    assert {row.reason for row in decisions} == {"DEPLETED_EQUITY"}
 
 
 def test_conservative_quote_conversion_and_loss_depleted_capital():

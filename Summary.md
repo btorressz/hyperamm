@@ -2,6 +2,8 @@
 
 Phase 21.2 runs bounded hypothetical portfolios of independently qualified Core and HIP-3 perpetuals. Both existing AMMs advance on the same modeled grid within one shared research-worker job. The portfolio constrains candidate orders before matching, reconciles capital in each dedicated partition and retains a versioned receipt for offline review. Comparable totals depend on explicit financial-unit evidence. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_2_ACCEPTANCE.md)
 
+The Phase 21.3 and 21.4 entry checkpoint makes the authorization, margin and cancellation evidence in new coordinated receipts independently checkable. The original receipt format remains available for historical inspection. [Checkpoint](docs/PHASE21_3_4_ACCEPTANCE.md)
+
 Phase 20.0 and 20.1 add read-only namespace inventory and on-demand Core and HIP-3 metadata pages. Market Explorer distinguishes page coverage from full inventory and namespace coverage. Legacy summaries, Generalized PAPER and advisory evidence bind to the authoritative research catalog. [Architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
 
 Phase 20.2 and 20.3 add generation-bound capability decisions and selected public context and book evidence in the existing Explorer. PAPER, operational and signed venue decisions have independent evidence requirements. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
