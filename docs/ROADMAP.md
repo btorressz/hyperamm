@@ -56,8 +56,10 @@
 | 21.0 and 21.1 | MERGED PR #121 | Canonical multi-perpetual portfolio preview, per-leg evidence, and unit-aware capital partitions, reservations and valuation. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](PHASE21_0_1_ACCEPTANCE.md) |
 | 21.2 | MERGED | Shared-clock PAPER execution, quote coordination, allocated-capital accounting and durable receipts. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#coordinated-execution) · [Acceptance](PHASE21_2_ACCEPTANCE.md) |
 | 21.3 and 21.4 entry checkpoint | MERGED PR #123 | Full quote, margin, cancellation and retained supervisor recommendation verification. [Checkpoint](PHASE21_3_4_ACCEPTANCE.md) |
-| 21.3 and 21.4 | DRAFT REVIEW | Generalized funding and fees, deterministic cross-asset stress, qualified risk and nine-agent evidence, and durable baseline-versus-stress comparisons. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#generalized-portfolio-stress) · [Acceptance](PHASE21_3_4_ACCEPTANCE.md#phase-213-and-214-implementation-acceptance) |
-| 21.3–21.6 | PLANNED | Portfolio funding and stress, agent boundaries, institutional analytics and broader acceptance. [Handoff](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#phase-213-and-214-handoff) |
+| 21.3 and 21.4 | MERGED PR #124 | Generalized funding and fees, deterministic cross-asset stress, qualified risk and nine-agent evidence, and durable baseline-versus-stress comparisons. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#generalized-portfolio-stress) · [Acceptance](PHASE21_3_4_ACCEPTANCE.md#phase-213-and-214-implementation-acceptance) |
+| 21.5 | MERGED PR #125 | Structured institutional portfolio configuration, charting, retained-frame risk and historical review. [Predecessor runtime checkpoint](PHASE21_5_ACCEPTANCE.md#phase-216-predecessor-checkpoint) |
+| 21.6 | DRAFT REVIEW | Independent portfolio accounting, cross-asset verification and Phase 21 disposition. [Acceptance](PHASE21_ACCEPTANCE.md) |
+| 22 | PLANNED | Controlled venue integration and separately authorized Testnet lifecycle acceptance. [Handoff](PHASE21_ACCEPTANCE.md#phase-22-handoff) |
 
 ## Phase 6 extension points
 

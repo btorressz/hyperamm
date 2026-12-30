@@ -67,7 +67,7 @@ allocated capital = free allocated capital + reserved quote + reserved margin + 
 
 ## Reporting and numerical precision
 
-A directed assumption gives `reporting amount = native amount × reporting units per source unit`. The target unit and valuation time are exact matches. The valuation API supports fixed hypothetical rates, including explicitly declared stablecoin parity; no qualified directional source-price feed is available in these contracts. Holding collateral and identifying a token are insufficient to infer a reporting rate. Conversion affects reporting, with native balances and available reserve kept in the original partition.
+A directed assumption gives `reporting amount = native amount × reporting units per source unit`. The target unit and valuation time are exact matches. The valuation API supports fixed hypothetical rates, including explicitly declared stablecoin parity; no qualified directional source-price feed is available in these contracts. Holding collateral and identifying a token are insufficient to infer a reporting rate. The schedule accepts up to eight directed conversion rows across source units and modeled timestamps. Complete mixed-unit evidence requires a rate for every foreign unit at the observation time. Sparse observations can leave the complete equity series and drawdown unavailable and restrict opening activity subject to required comparable exposure limits. Conversion affects reporting, with native balances and available reserve kept in the original partition.
 
 A report returns one of `COMPLETE`, `PARTIAL`, `PARTITION_ONLY`, `INCOMPARABLE` or `UNAVAILABLE` and explicit per-partition reasons. Only a complete report has a complete total. A partial report retains a labeled subtotal and identifies missing valuations. A missing balance or conversion stays unavailable.
 
@@ -156,3 +156,7 @@ The existing five authority-driving roles provide deduplicated recommendation ma
 Market Eligibility, Funding/Basis and Quote Economics are informational advisers. The comparison uses the existing evidence contracts with the captured scope. Missing or unsupported advisor inputs appear alongside the underlying research. No current provider observations substitute for modeled frame evidence. [Agent projection](../backend/app/portfolio_research/generalized_stress_agents.py)
 
 Phase 21.5 can consume the generalized preview, per-market AMM results, native and reporting capital, financial and cross-asset comparisons, margin and headroom, agent evidence and independently verifiable receipt JSON. The current Portfolio Research and Research History workflows expose compact views of these contracts.
+
+## Phase 21.6 acceptance
+
+Acceptance follows the real coordinated PAPER, stress and durable receipt paths. The independent tests reconcile booked P&L, fees and funding against fills and marks, and recompute native allocation, reservation, exposure and reporting measures from retained evidence. Institutional risk history uses recorded end-of-frame conditions. It shows unknown recovery when closing inputs are unavailable and preserves the separate closing server assessment. The final report records the tested configuration, compatibility digests and the Phase 22 handoff. [Acceptance](PHASE21_ACCEPTANCE.md)
