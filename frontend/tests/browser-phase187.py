@@ -173,6 +173,27 @@ async def acceptance(page, report, choose_mode, capture, passed):
         group = groups.nth(index)
         await expect(group.locator("th[scope=rowgroup]")).to_have_text(side)
         await expect(group.get_by_role("cell").first).to_be_visible()
+    report["replay_table_review"] = []
+    for width, height in ((390, 844), (1440, 1000)):
+        await page.set_viewport_size({"width": width, "height": height})
+        table = book.get_by_role("table")
+        await expect(table.get_by_role("columnheader")).to_have_text(["Price (quote)", "Size (base)", "Orders"])
+        await book.focus()
+        await page.keyboard.press("Shift+Tab")
+        await page.keyboard.press("Tab")
+        await expect(book).to_be_focused()
+        metrics = await book.evaluate("""book => ({
+          width: innerWidth,
+          document: document.documentElement.scrollWidth,
+          focusOutline: getComputedStyle(book).outlineWidth,
+          numericStyles: [...book.querySelectorAll('td')].every(cell => {
+            const style = getComputedStyle(cell);
+            return cell.textContent.trim() && style.fontVariantNumeric === 'tabular-nums' && style.whiteSpace === 'nowrap';
+          })
+        })""")
+        assert metrics["document"] <= metrics["width"] + 1 and metrics["numericStyles"], metrics
+        assert float(metrics["focusOutline"].removesuffix("px")) >= 2, metrics
+        report["replay_table_review"].append(metrics)
     await capture("historical-replay", "main", anchor=replay, viewports=LAYOUTS)
 
     await open_route("portfolio-research")

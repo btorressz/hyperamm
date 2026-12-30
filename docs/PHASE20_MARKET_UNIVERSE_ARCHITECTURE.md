@@ -53,3 +53,7 @@ Phase 20.4 adds a selected-market research binding through the same discovery ow
 Search and metadata filters run before pagination over the selected immutable inventory or namespace generation. The client can also search across the current inventory's already-retained namespace generations. Responses identify the scopes searched and distinguish retained matches, original retained rows, qualification and any verified source total. Search terms are case-normalized. Exact canonical identity lookup uses the original case and network-qualified identity. Scope qualification stays on demand.
 
 Filtered cursors bind the normalized query, filters, ordering and canonical tie-break. The retained-scope view additionally binds the searched generation set. The original unfiltered cursor format is preserved. Changed query semantics or retired generations require a fresh first page. [Explorer acceptance](PHASE20_6_EXPLORER_ACCEPTANCE.md)
+
+## Phase 20.7 acceptance probe
+
+The explicit coverage probe traverses existing scoped pages under a bounded public Info budget. It retains normalized historical counts and selected evidence as it progresses through namespaces. Scope retention and expiry continue to govern observations and PAPER admission even when a report preserves the earlier receipt. [Coverage and reproduction](PHASE20_PERP_COVERAGE_MATRIX.md) · [Final acceptance](PHASE20_MARKET_ACCEPTANCE.md)
