@@ -14,9 +14,9 @@ from phase207_scoped_compatibility import compatibility_fixture
 from test_phase210_generalized_preview import portfolio_draft
 
 
-async def measure(count, frames):
+async def measure(count, frames, *, stress=False):
     with TemporaryDirectory(prefix=".phase212-size-", dir=Path.cwd()) as directory, MonkeyPatch.context() as patch:
-        async with compatibility_fixture(patch, Path(directory)) as (fixture, _):
+        async with compatibility_fixture(patch, Path(directory)) as (fixture, store):
             fixture.app.include_router(router)
             markets = [("", "BTC"), ("xyz", "CRYPTO"), ("abc", "UNKNOWN")]
             for index in range(5):
@@ -38,24 +38,43 @@ async def measure(count, frames):
             elapsed_preview = perf_counter() - started
             started = perf_counter()
             before = tuple(fixture.provider.calls)
-            response = await fixture.client.post(prefix + "/run", json={
+            request = {
                 "config": preview["config"], "expected": preview["binding"], "evaluated_at": preview["evaluated_at"],
-            })
+            }
+            route = "/run"
+            if stress:
+                route = "/stress"
+                request = {"portfolio": request, "scenario": {
+                    "scenario_type": "PRICE_GAP", "onset_frame": 10, "duration_frames": 10,
+                    "instrument_shocks": [{"market_key": "HYPERLIQUID:MAINNET:CORE_PERP::BTC", "magnitude": "-0.03"}],
+                }}
+            response = await fixture.client.post(prefix + route, json=request)
             elapsed_run = perf_counter() - started
             assert response.is_success, response.text[:500]
-            result = response.json()["execution"]
-            assert len(result["legs"]) == count and len(result["frames"]) == frames
+            result = response.json()
+            arms = [result["baseline"]["execution"], result["stressed"]["execution"]] if stress else [result["execution"]]
+            assert all(len(arm["legs"]) == count and len(arm["frames"]) == frames for arm in arms)
             assert tuple(fixture.provider.calls) == before
-            return {"instruments": count, "shared_frames": frames, "leg_frames": count * frames,
+            legs = [leg for arm in arms for leg in arm["legs"]]
+            fields = {}
+            if stress:
+                receipt, = store.recent(10)
+                check_start = perf_counter()
+                checked = await fixture.client.get(f"/research-jobs/{receipt.job_id}/result")
+                assert checked.is_success and checked.json()["result"] == result, checked.text[:500]
+                fields.update(receipt_bytes=receipt.receipt.receipt_size_bytes,
+                              verify_seconds=round(perf_counter() - check_start, 3))
+            return {"instruments": count, "shared_frames": frames, "leg_frames": count * frames * len(arms),
                     "preview_seconds": round(elapsed_preview, 3), "run_commit_seconds": round(elapsed_run, 3),
                     "peak_process_rss_kib": getrusage(RUSAGE_SELF).ru_maxrss, "response_bytes": len(response.content),
-                    "orders": sum(len(leg["simulation"]["orders"]) for leg in result["legs"]),
-                    "fills": sum(len(leg["simulation"]["fills"]) for leg in result["legs"])}
+                    "orders": sum(len(leg["simulation"]["orders"]) for leg in legs),
+                    "fills": sum(len(leg["simulation"]["fills"]) for leg in legs), **fields}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("instruments", type=int, choices=(1, 2, 3, 4, 8))
     parser.add_argument("--frames", type=int, default=120)
+    parser.add_argument("--stress", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(asyncio.run(measure(args.instruments, args.frames)), sort_keys=True))
+    print(json.dumps(asyncio.run(measure(args.instruments, args.frames, stress=args.stress)), sort_keys=True))
