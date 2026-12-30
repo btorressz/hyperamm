@@ -96,12 +96,13 @@ export function GeneralizedPortfolioResearch() {
   const [pending, setPending] = useState<'preview' | 'run' | 'stress'>();
   const [message, setMessage] = useState('');
   const [builderBusy, setBuilderBusy] = useState(false);
-  function changeDraft(value: string) { setText(value); setPreview(undefined); setCompleted(undefined); setStress(undefined); setMessage(''); }
+  const draftRevision = useRef(0);
+  function changeDraft(value: string) { draftRevision.current++; setText(value); setPreview(undefined); setCompleted(undefined); setStress(undefined); setMessage(''); }
   const abort = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     if (!preview) return;
-    const timer = window.setTimeout(() => setPreview(undefined), Math.max(0, Date.parse(preview.valid_until) - Date.now()));
+    const timer = window.setTimeout(() => setPreview(current => current?.binding.preview_fingerprint === preview.binding.preview_fingerprint ? undefined : current), Math.max(0, Date.parse(preview.valid_until) - Date.now()));
     return () => window.clearTimeout(timer);
   }, [preview]);
   const prepared = generalizedPortfolioRunRequest(preview);
@@ -109,8 +110,10 @@ export function GeneralizedPortfolioResearch() {
   async function submit(mode: 'preview' | 'run' | 'stress', scenario?: GeneralizedPortfolioStressScenario, cancelLatency = 0) {
     const request = mode !== 'preview' ? generalizedPortfolioRunRequest(preview) : undefined;
     if (abort.current || builderBusy || (mode !== 'preview' && (!request || !portfolioWorkload(request.config, mode === 'stress').valid))) return;
+    const revision = draftRevision.current;
     const controller = new AbortController();
     abort.current = controller;
+    const current = () => !controller.signal.aborted && abort.current === controller && draftRevision.current === revision;
     setPending(mode);
     setCompleted(undefined);
     setStress(undefined);
@@ -123,16 +126,16 @@ export function GeneralizedPortfolioResearch() {
             cancel_latency_ms: cancelLatency, depth_sensitive: true}}
           : request;
         const evidence = await api.generalizedPortfolioStress({contract_version: generalizedStressVersion, portfolio, scenario}, controller.signal);
-        if (!controller.signal.aborted) setStress(evidence);
+        if (current()) setStress(evidence);
       } else if (request) {
         const evidence = await api.generalizedPortfolioRun(request, controller.signal);
-        if (!controller.signal.aborted) setCompleted(evidence);
+        if (current()) setCompleted(evidence);
       } else {
         const checked = await api.generalizedPortfolioPreview(parseGeneralizedPortfolioDraft(text), controller.signal);
-        if (!controller.signal.aborted) setPreview(checked);
+        if (current()) setPreview(checked);
       }
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (!current()) return;
       if (mode !== 'stress') setPreview(undefined);
       setMessage(error instanceof TypeError ? 'Local research connection is unavailable.' :
         error instanceof Error ? error.message : 'Generalized portfolio research is unavailable.');

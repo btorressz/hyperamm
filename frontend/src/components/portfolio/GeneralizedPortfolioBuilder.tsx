@@ -47,7 +47,7 @@ export function GeneralizedPortfolioBuilder({text,change,disabled,onBusy}:{text:
   const [curve,setCurve]=useState<AssetAmmModel>('CONSTANT_PRODUCT'),[reference,setReference]=useState('');
   const [allocation,setAllocation]=useState('20000'),[minimum,setMinimum]=useState('100'),[pool,setPool]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  const pending=useRef<AbortController>();
+  const pending=useRef<AbortController | undefined>(undefined);
   useEffect(()=>()=>pending.current?.abort(),[]);
   useEffect(()=>{const t=window.setTimeout(()=>setNsQuery(namespace.trim()),250);return()=>window.clearTimeout(t)},[namespace]);
   useEffect(()=>{const t=window.setTimeout(()=>setMarketQuery(search.trim()),250);return()=>window.clearTimeout(t)},[search]);
@@ -180,7 +180,7 @@ export function GeneralizedPortfolioBuilder({text,change,disabled,onBusy}:{text:
       <PortfolioWorkloadPanel draft={draft}/>
       {draft.legs.map(leg=>{
         const key=marketUniverseKey(leg.identity),a=draft.allocations.find(a=>marketUniverseKey(a.instrument)===key),s=leg.assumptions;
-        return <details key={key} className="institutionalLeg" open>
+        return <details key={key} className="institutionalLeg">
           <summary>{label(leg.identity)} · {assetModels[s.controls.amm_model]} · {a?.partition_id??'No allocation'}</summary>
           <div className="institutionalFields">
             <label>Curve for {label(leg.identity)}<select value={s.controls.amm_model}

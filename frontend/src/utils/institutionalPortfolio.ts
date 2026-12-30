@@ -167,6 +167,14 @@ export function validateStressPresentation(result: GeneralizedPortfolioStressRes
     });
   }
   if(new Set(comparison.map(row=>row.metric)).size!==comparison.length) throw new Error('Duplicate stress comparison metric.');
+  const riskMetrics=['capital_utilization','maximum_market_concentration','maximum_dex_concentration','maximum_collateral_concentration','max_drawdown_fraction'];
+  const countMetrics=['orders','fills','local_restricted_frames','portfolio_restricted_quotes'];
+  const expected=new Set([...Object.keys(obj(obj(baseline.finance).closing)).map(key=>'closing.'+key),
+    ...Object.keys(obj(obj(baseline.finance).event_time)).map(key=>'event_time.'+key),...riskMetrics,...countMetrics]);
+  if(comparison.length!==expected.size||comparison.some(row=>!expected.has(row.metric))||
+    !same(Object.keys(obj(obj(baseline.finance).closing)).sort(),Object.keys(obj(obj(stressed.finance).closing)).sort())||
+    !same(Object.keys(obj(obj(baseline.finance).event_time)).sort(),Object.keys(obj(obj(stressed.finance).event_time)).sort()))
+    throw new Error('Incomplete stress comparison metrics.');
   const metricValue=(arm:PortfolioStressArm, metric:string):unknown=>{
     const [scope,name]=metric.split('.');
     if(name && (scope==='closing'||scope==='event_time')) {
@@ -175,8 +183,8 @@ export function validateStressPresentation(result: GeneralizedPortfolioStressRes
       return obj(bucket[name]).exact_complete_total;
     }
     const risk=obj(arm.finance.risk), finance=obj(arm.finance);
-    if(['capital_utilization','maximum_market_concentration','maximum_dex_concentration','maximum_collateral_concentration','max_drawdown_fraction'].includes(metric)) return risk[metric];
-    if(['orders','fills','local_restricted_frames','portfolio_restricted_quotes'].includes(metric)) return String(finance[metric]);
+    if(riskMetrics.includes(metric)) return risk[metric];
+    if(countMetrics.includes(metric)) return String(finance[metric]);
     throw new Error('Unknown stress comparison metric.');
   };
   for(const row of comparison){
