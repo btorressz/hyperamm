@@ -359,11 +359,16 @@ async def test_cancelled_acquisition_abandons_preview(portfolio, monkeypatch):
 async def test_recovery_and_transport_reject_before_acquiring(portfolio):
     draft = await portfolio_draft(portfolio)
     before = list(portfolio.provider.calls)
-    response = await portfolio.client.post(URL, content=b" " * 65_537)
-    assert response.status_code == 413 and response.headers["Cache-Control"] == "no-store"
-    assert (await portfolio.client.post(URL.replace("preview", "run"), json=draft)).status_code == 404
+    run_url = URL.replace("preview", "run")
+    for endpoint in (URL, run_url):
+        response = await portfolio.client.post(endpoint, content=b" " * 65_537)
+        assert response.status_code == 413 and response.headers["Cache-Control"] == "no-store"
+    response = await portfolio.client.post(run_url, json=draft)
+    assert response.status_code == 422 and response.json() == {"detail": {"code": "CONFIGURATION_INVALID"}}
+    assert response.headers["Cache-Control"] == "no-store"
     portfolio.app.state.recovery_read_only = True
-    response = await portfolio.client.post(URL, json=draft)
-    assert response.status_code == 403 and response.json() == {"code": "RESTORE_REVIEW_REQUIRED"}
+    for endpoint in (URL, run_url):
+        response = await portfolio.client.post(endpoint, json=draft)
+        assert response.status_code == 403 and response.json() == {"code": "RESTORE_REVIEW_REQUIRED"}
     assert (await portfolio.client.head(URL)).status_code == 405
     assert portfolio.provider.calls == before
