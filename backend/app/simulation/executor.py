@@ -19,7 +19,8 @@ completion = ContextVar("research_completion", default=None)
 logger = logging.getLogger(__name__)
 RESEARCH_OPERATIONS = frozenset({"run_scenario", "run_generalized_paper", "optimize", "compare_research_configs",
                                  "historical_catalog", "historical_summaries", "historical_provenance", "replay_history",
-                                 "compare_scenario_historical", "run_portfolio_research", "analyze_portfolio_research", "stress_portfolio_research", "terminal_portfolio_research"})
+                                 "compare_scenario_historical", "run_portfolio_research", "analyze_portfolio_research", "stress_portfolio_research", "terminal_portfolio_research",
+                                 "run_generalized_portfolio"})
 PAPER_PREFLIGHT_SLOTS = 2
 PAPER_PREFLIGHT_LIMIT = 4
 
@@ -89,12 +90,17 @@ class SimulationExecutor:
                 raise ResearchBusyError("Phase 10 research worker is shutting down")
             if self._busy:
                 raise ResearchBusyError("Phase 10 research is already running")
+            portfolio_inputs = {}
+            if operation == "run_generalized_portfolio":
+                guard = inputs.pop("portfolio_guard")
+                guard()
+                portfolio_inputs = {"portfolio_guard": guard, "prepared_portfolio": inputs.pop("prepared_portfolio")}
             self._busy = True
             try:
                 # The completed scenario is freshly constructed for this request.
                 # Keep copying caller-owned arguments without walking its frames on the loop.
                 preflighted = inputs.pop("preflighted", None) if operation == "run_generalized_paper" else None
-                detached = deepcopy(inputs)
+                detached = deepcopy(inputs) | portfolio_inputs
                 if preflighted is not None:
                     detached["preflighted"] = preflighted
                 job_id = None

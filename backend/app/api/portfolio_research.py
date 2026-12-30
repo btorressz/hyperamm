@@ -10,6 +10,9 @@ from app.infrastructure.research import ResearchUnavailableError
 from app.market_data.market_universe_discovery import RATE_LIMIT_BACKOFF
 from app.portfolio_research.aggregation import bounded_json
 from app.portfolio_research.config import PortfolioResponseTooLarge
+from app.portfolio_research.execution import (
+    GeneralizedPortfolioExecutionResult, GeneralizedPortfolioRunRequest, prepare_portfolio_execution,
+)
 from app.portfolio_research.generalized import GeneralizedPortfolioDraft
 from app.portfolio_research.generalized_preview import (
     GeneralizedPortfolioPreview, PortfolioPreviewRejected, prepare_generalized_portfolio,
@@ -24,7 +27,7 @@ from app.simulation.executor import ResearchBusyError
 router = APIRouter(prefix="/portfolio-research", tags=["portfolio-research"])
 
 
-class GeneralizedPreviewRoute(APIRoute):
+class GeneralizedPortfolioRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
 
@@ -37,13 +40,14 @@ class GeneralizedPreviewRoute(APIRoute):
         return handle
 
 
-generalized_router = APIRouter(route_class=GeneralizedPreviewRoute)
+generalized_router = APIRouter(route_class=GeneralizedPortfolioRoute)
 
 
 def _generalized_rejection(exc: PortfolioPreviewRejected) -> HTTPException:
     code = exc.code
     headers = NO_STORE
-    if code in {"SCOPED_GENERATION_STALE", "METADATA_FINGERPRINT_MISMATCH", "SCOPED_BINDING_MISMATCH"}:
+    if code in {"SCOPED_GENERATION_STALE", "METADATA_FINGERPRINT_MISMATCH", "SCOPED_BINDING_MISMATCH",
+                "PREVIEW_BINDING_MISMATCH"}:
         status = 409
     elif code in {"BUSY", "RATE_LIMITED"}:
         status = 429
@@ -53,7 +57,7 @@ def _generalized_rejection(exc: PortfolioPreviewRejected) -> HTTPException:
         status = 504
     elif code in {"DISABLED", "CLOSED", "NETWORK_ERROR", "FORBIDDEN", "UPSTREAM_ERROR", "SDK_UNAVAILABLE"}:
         status = 503
-    elif code == "EVIDENCE_TOO_LARGE":
+    elif code in {"EVIDENCE_TOO_LARGE", "WORKLOAD_TOO_LARGE"}:
         status = 413
     else:
         status = 422
@@ -63,13 +67,18 @@ def _generalized_rejection(exc: PortfolioPreviewRejected) -> HTTPException:
     return HTTPException(status, detail, headers=headers)
 
 
-@generalized_router.post("/generalized/preview", response_model=GeneralizedPortfolioPreview)
-async def generalized_preview(body: GeneralizedPortfolioDraft, request: Request):
+def _generalized_state(request):
     state = request.app.state
     if getattr(state, "recovery_read_only", False):
         raise HTTPException(403, {"code": "RESTORE_REVIEW_REQUIRED"}, headers=NO_STORE)
     if getattr(state, "recovery_draining", False):
         raise HTTPException(503, {"code": "DRAINING"}, headers=NO_STORE)
+    return state
+
+
+@generalized_router.post("/generalized/preview", response_model=GeneralizedPortfolioPreview)
+async def generalized_preview(body: GeneralizedPortfolioDraft, request: Request):
+    state = _generalized_state(request)
     try:
         result = await _until_disconnect(request, prepare_generalized_portfolio(
             body, state.market_universe_discovery, state.simulation_executor.preflight,
@@ -87,6 +96,38 @@ async def generalized_preview(body: GeneralizedPortfolioDraft, request: Request)
         raise
     except Exception:
         raise HTTPException(500, {"code": "PORTFOLIO_PREVIEW_UNAVAILABLE"}, headers=NO_STORE) from None
+
+
+@generalized_router.post("/generalized/run", response_model=GeneralizedPortfolioExecutionResult)
+async def generalized_run(body: GeneralizedPortfolioRunRequest, request: Request):
+    state = _generalized_state(request)
+
+    async def execute():
+        prepared, guard = await prepare_portfolio_execution(
+            body, state.market_universe_discovery, state.simulation_executor.preflight,
+        )
+        _generalized_state(request)
+        return await state.simulation_executor.execute(
+            "run_generalized_portfolio", request=body, prepared_portfolio=prepared, portfolio_guard=guard,
+        )
+
+    try:
+        result = await _until_disconnect(request, execute(), "Generalized portfolio run disconnected")
+        return Response(result.bounded_json(), media_type="application/json", headers=NO_STORE)
+    except PortfolioPreviewRejected as exc:
+        raise _generalized_rejection(exc) from None
+    except PortfolioResponseTooLarge:
+        raise HTTPException(413, {"code": "RESPONSE_TOO_LARGE"}, headers=NO_STORE) from None
+    except ResearchBusyError:
+        raise HTTPException(429, {"code": "PAPER_WORKER_BUSY"}, headers=NO_STORE) from None
+    except ResearchUnavailableError:
+        raise HTTPException(503, {"code": "PORTFOLIO_EXECUTION_UNAVAILABLE"}, headers=NO_STORE) from None
+    except (ArithmeticError, ValueError):
+        raise HTTPException(422, {"code": "PORTFOLIO_EXECUTION_REJECTED"}, headers=NO_STORE) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(500, {"code": "PORTFOLIO_EXECUTION_UNAVAILABLE"}, headers=NO_STORE) from None
 
 
 router.include_router(generalized_router)

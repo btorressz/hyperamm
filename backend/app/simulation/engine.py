@@ -1,21 +1,28 @@
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
 from app.agents import AgentConfig,AgentSupervisor,AgentTelemetryStore,build_agent_evidence,transform_quotes
+from app.amm.models import QuoteLevel
+from app.execution.fills import CLOSED_ORDER_LIMIT
+from app.execution.models import OrderRequest, StrategyOrder
 from app.execution.order_manager import OrderManager
 from app.execution.paper import PaperExecutionAdapter
 from app.execution.research import MODEL_LIMITATIONS
 from app.market_data.history import MarketPriceHistory
-from app.risk.authorization import authorize,fingerprint
-from app.risk.firewall import RiskFirewall,RiskFirewallConfig
+from app.risk.authorization import FinalQuoteAuthorization, authorize, fingerprint
+from app.risk.firewall import RiskDecision, RiskFirewall, RiskFirewallConfig
 from app.accounting import AccountingConfig,AccountingService
+from app.accounting.models import VaultSnapshot
 from app.accounting.pnl import to_pnl_drawdown
 from app.risk.limits import validate_quotes
 from app.risk.market_risk_engine import (
-    PaperRiskFrame, ResearchRiskError, evaluate_research_risk, opening_feasible,
+    PaperRiskFrame, ResearchMargin, ResearchRiskError, evaluate_research_risk, opening_feasible,
 )
 from app.risk.models import RiskStatus
 from app.strategy.inventory import build_inventory_state
@@ -27,7 +34,10 @@ from app.research.ml.shadow_evaluation import ShadowEvaluationAccumulator
 
 from .config import SimulationConfig
 from .metrics import MetricsAccumulator
-from .models import GeneralizedSimulationReferencePrices, SimulationDataset,SimulationResult,SimulationTracePoint,stable_fingerprint
+from .models import (
+    GeneralizedSimulationReferencePrices, SimulationDataset, SimulationFrame, SimulationResult,
+    SimulationTracePoint, stable_fingerprint,
+)
 from .references import build_simulated_references
 from .replay import bounded_frames
 from . import version
@@ -72,6 +82,80 @@ LIMITATIONS=[
     "Full-notional capital reservation is simulated, not exchange margin.",
 ]
 
+LEDGER_RESULT_LIMIT = 500
+COORDINATED_ACTIVE_ORDER_LIMIT = 100
+
+
+class SimulationFrameEvidenceLimitError(ValueError):
+    """A coordinated session cannot retain complete frame evidence."""
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationFrameState:
+    sequence: int
+    timestamp: datetime
+    vault: VaultSnapshot
+    orders: tuple[StrategyOrder, ...]
+    margin: ResearchMargin | None
+    submitted_order_count: int
+    fill_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationFrameProposal:
+    state: SimulationFrameState
+    quotes: tuple[QuoteLevel, ...]
+    local_risk_state: str
+    local_margin_retired: bool
+    price_tolerance_bps: Decimal
+    size_tolerance: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationFrameCompletion:
+    state: SimulationFrameState
+    quotes: tuple[QuoteLevel, ...]
+    authorization: FinalQuoteAuthorization
+    risk_decision: RiskDecision
+    risk_reason: str | None
+
+    @property
+    def authorization_fingerprint(self) -> str:
+        return self.authorization.authorization_fingerprint
+
+    @property
+    def local_risk_state(self) -> str:
+        return self.authorization.risk_state.value
+
+    @property
+    def agent_fingerprint(self) -> str:
+        return self.authorization.agent_fingerprint
+
+
+def _restrict_quotes(
+    local_quotes: list[QuoteLevel], selected: tuple[QuoteLevel, ...] | None,
+) -> list[QuoteLevel]:
+    """Rebuild the local ladder using only its original prices and smaller sizes."""
+    if selected is None:
+        raise ValueError("coordinated simulation requires an explicit ladder decision")
+    local_by_slot = {(quote.side, quote.level_index): quote for quote in local_quotes}
+    sizes = {}
+    for quote in selected:
+        slot = (quote.side, quote.level_index)
+        original = local_by_slot.get(slot)
+        if (original is None or slot in sizes or original.price != quote.price
+                or not quote.size.is_finite() or not 0 < quote.size <= original.size):
+            raise ValueError("portfolio coordination may only remove or reduce local quotes")
+        sizes[slot] = quote.size
+    return [quote.model_copy(update={"size": sizes[slot]}) for slot, quote in local_by_slot.items()
+            if slot in sizes]
+
+
+def _within_capital(vault: VaultSnapshot, utilization: Decimal) -> bool:
+    return (vault.equity_quote is not None and vault.equity_quote > 0
+            and vault.reserved_capital_quote is not None
+            and vault.reserved_capital_quote <= vault.equity_quote * utilization)
+
 
 class SimulationClock:
     def __init__(self,initial:datetime):
@@ -103,6 +187,43 @@ class SimulationEngine:
         paper_risk_run=None,
         minimum_order_notional:Decimal|None=None,
     )->SimulationResult:
+        async with aclosing(self.run_frames(
+            dataset=dataset, strategy_config=strategy_config, agent_config=agent_config,
+            risk_config=risk_config, simulation_config=simulation_config, scenario=scenario,
+            predictive_model=predictive_model, market_profile=market_profile,
+            execution_evidence_keys=execution_evidence_keys, generalized_profile=generalized_profile,
+            paper_risk_run=paper_risk_run, minimum_order_notional=minimum_order_notional, coordinated=False,
+        )) as session:
+            result = await anext(session)
+        if not isinstance(result, SimulationResult):
+            raise RuntimeError("standalone simulation produced an unexpected frame yield")
+        return result
+
+    async def run_frames(
+        self,
+        *,
+        dataset:SimulationDataset,
+        strategy_config:StrategyConfig,
+        agent_config:AgentConfig,
+        risk_config:RiskFirewallConfig,
+        simulation_config:SimulationConfig,
+        scenario:str|None=None,
+        predictive_model:LogisticModelArtifact|None=None,
+        market_profile=None,
+        execution_evidence_keys=None,
+        generalized_profile=None,
+        paper_risk_run=None,
+        minimum_order_notional:Decimal|None=None,
+        coordinated: bool = True,
+        clock: SimulationClock | None = None,
+    ) -> AsyncGenerator[SimulationFrameProposal | SimulationFrameCompletion | SimulationResult,
+                        tuple[QuoteLevel, ...] | None]:
+        """Suspend each coordinated frame before authorization and after matching.
+
+        The cohort advances all sessions to their proposals, then sends an
+        explicit restrictive ladder to each session before advancing the clock.
+        Standalone runs use the same lifecycle and yield only their final result.
+        """
         simulation_config=SimulationConfig.model_validate_json(simulation_config.model_dump_json())
         frames=bounded_frames(dataset,simulation_config.max_frames)
         strategy=strategy_config.model_copy(deep=True)
@@ -117,6 +238,10 @@ class SimulationEngine:
             raise ValueError("research profile must match dataset and strategy precision")
 
         generalized_paper = generalized_profile is not None
+        if coordinated and not generalized_paper:
+            raise ValueError("coordinated simulation requires generalized PAPER")
+        if coordinated and len(frames) * strategy.levels_per_side * 2 > CLOSED_ORDER_LIMIT:
+            raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the retained order limit")
         if minimum_order_notional is not None and (not generalized_paper
                 or not minimum_order_notional.is_finite() or minimum_order_notional <= 0):
             raise ValueError("minimum order notional requires a generalized PAPER profile")
@@ -137,7 +262,10 @@ class SimulationEngine:
             raise ValueError("research margin must match the generalized PAPER profile")
         profile = generalized_profile if generalized_profile is not None else market_profile
 
-        clock=SimulationClock(frames[0].timestamp)
+        if clock is None:
+            clock = SimulationClock(frames[0].timestamp)
+        elif clock() != frames[0].timestamp:
+            raise ValueError("shared simulation clock does not match the dataset start")
         accounting_payload=simulation_config.accounting.model_dump()
         accounting_payload["paper_initial_equity_quote"]=simulation_config.initial_equity_quote
         accounting=AccountingService(strategy.market,config=AccountingConfig.model_validate(accounting_payload),clock=clock)
@@ -177,6 +305,7 @@ class SimulationEngine:
         current_refs=None
         current_quotes=[]
         expected={}
+        restriction = None
 
         async def simulation_authority():
             accounting.observe_execution_fills(paper.fills.all(), retired_count=paper.fills.retired_count,
@@ -214,7 +343,56 @@ class SimulationEngine:
             if fingerprint(current_quotes)!=current_authorization.quote_fingerprint:
                 raise RuntimeError("simulation authorized quote fingerprint mismatch")
 
-        orders=OrderManager(paper,authority=simulation_authority)
+        async def coordinated_authority(request: OrderRequest):
+            nonlocal restriction
+            if await simulation_authority() is False:
+                restriction = "AUTHORIZATION_RETIRED_AFTER_FILL"
+                return False
+            key = (request.side, request.level_index, request.price, request.size)
+            quote = next((q for q in current_quotes if (q.side, q.level_index, q.price, q.size) == key), None)
+            if quote is None:
+                raise PermissionError("simulated order is outside the coordinated authorization")
+            # OrderManager verifies cancellation before replacing. Recheck
+            # actual encumbrances immediately before accepting this request.
+            remaining = await paper.get_open_orders()
+            vault = accounting.reservation_snapshot((quote,), remaining)
+            if not _within_capital(vault, accounting.config.max_capital_utilization):
+                restriction = "LOCAL_CAPITAL_INSUFFICIENT"
+                return False
+            return True
+
+        def frame_state(
+            frame: SimulationFrame, open_orders: list[StrategyOrder], vault: VaultSnapshot,
+        ) -> SimulationFrameState:
+            if len(open_orders) > COORDINATED_ACTIVE_ORDER_LIMIT:
+                raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the active order evidence limit")
+            if accounting.ledger.version > LEDGER_RESULT_LIMIT or paper.fills.retired_count:
+                raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the retained accounting evidence limit")
+            margin = None
+            if research_risk_model is not None:
+                try:
+                    margin = evaluate_research_risk(
+                        research_risk_model, mark=vault.mark_price, position=vault.position_base,
+                        position_limit=strategy.hard_inventory_limit_base, valuation_time=frame.timestamp,
+                        existing=open_orders, net_pnl=vault.net_pnl_quote, include_stresses=False,
+                    ).margin
+                except ResearchRiskError:
+                    pass
+            return SimulationFrameState(
+                sequence=frame.sequence, timestamp=frame.timestamp, vault=vault, margin=margin,
+                orders=tuple(order.model_copy(deep=True) for order in open_orders),
+                submitted_order_count=len(paper.orders), fill_count=paper.fills.version,
+            )
+
+        def margin_exhausted(quotes, inputs):
+            try:
+                adjusted = evaluate_research_risk(
+                    research_risk_model, **inputs, quotes=quotes, include_stresses=False)
+                return not opening_feasible(adjusted.margin)
+            except ResearchRiskError:
+                return True
+
+        orders=OrderManager(paper,authority=coordinated_authority if coordinated else simulation_authority)
         strategy_fingerprint=stable_fingerprint(strategy)
         run_fingerprint=simulation_run_fingerprint(
             dataset_fingerprint=dataset.fingerprint, strategy=strategy, agents=agents, risk=risk,
@@ -268,6 +446,8 @@ class SimulationEngine:
             accounting.observe_funding(frame.perp_context)
             accounting.mark(frame.perp_context.mark_price,observed_at=frame.timestamp)
             existing=await paper.get_open_orders()
+            if coordinated:
+                accounting.reserve(existing=existing)
             vault=accounting.reservation_snapshot(agent_quotes,existing)
             pnl_for_risk=to_pnl_drawdown(vault)
             research_inputs = {}
@@ -305,15 +485,32 @@ class SimulationEngine:
                 authorized = normalize_quotes(authorized, market_profile)
             margin_retired = False
             if research_risk_model is not None and authorized:
-                try:
-                    # Recheck the executable ladder after the existing firewall and precision transforms.
-                    adjusted = evaluate_research_risk(research_risk_model, **research_inputs,
-                                                      quotes=authorized, include_stresses=False)
-                    margin_retired = not opening_feasible(adjusted.margin)
-                except ResearchRiskError:
-                    margin_retired = True
+                # Recheck the executable ladder after the firewall and precision transforms.
+                margin_retired = margin_exhausted(authorized, research_inputs)
                 if margin_retired:
                     authorized = []
+            restriction = None
+            if coordinated:
+                selected = yield SimulationFrameProposal(
+                    state=frame_state(frame, existing, accounting.snapshot()),
+                    quotes=tuple(quote.model_copy(deep=True) for quote in authorized),
+                    local_risk_state=risk_decision.state.value, local_margin_retired=margin_retired,
+                    price_tolerance_bps=strategy.replace_tolerance_bps, size_tolerance=strategy.size_tolerance,
+                )
+                restricted = _restrict_quotes(authorized, selected)
+                authorized = generalized_profile.normalize_quotes(
+                    restricted, inventory_decision.reservation_price, **quote_bounds)
+                if len(authorized) < len(restricted):
+                    restriction = "PRECISION_OR_MINIMUM_NOTIONAL"
+                if authorized and not _within_capital(
+                        accounting.reservation_snapshot(authorized, existing), accounting.config.max_capital_utilization):
+                    authorized = []
+                    restriction = "LOCAL_CAPITAL_INSUFFICIENT"
+                if authorized and research_risk_model is not None:
+                    margin_retired = margin_exhausted(authorized, research_inputs)
+                    if margin_retired:
+                        authorized = []
+                        restriction = "LOCAL_MARGIN_INFEASIBLE"
             if paper_risk_run is not None:
                 paper_risk_run.frames.append(PaperRiskFrame(
                     sequence=frame.sequence, state=risk_decision.state.value, candidate_quotes=len(agent_quotes),
@@ -352,7 +549,8 @@ class SimulationEngine:
                 version=accounting.position.version,
             )
             accounting.mark(frame.perp_context.mark_price,observed_at=frame.timestamp)
-            accounting.reserve(authorized,await paper.get_open_orders())
+            existing_after = await paper.get_open_orders()
+            accounting.reserve(() if coordinated else authorized, existing_after)
             vault_after=accounting.snapshot()
             session_after=vault_after.net_pnl_quote
             equity_after=vault_after.equity_quote
@@ -388,13 +586,21 @@ class SimulationEngine:
                     agent_quote_count=len(agent_quotes),authorized_quote_count=len(authorized),
                     open_order_count=len(await paper.get_open_orders()),fill_count=paper.fills.version,
                 ))
+            if coordinated:
+                yield SimulationFrameCompletion(
+                    state=frame_state(frame, existing_after, vault_after),
+                    quotes=tuple(quote.model_copy(deep=True) for quote in authorized),
+                    authorization=authorization.model_copy(update={"created_at": frame.timestamp}),
+                    risk_decision=risk_decision,
+                    risk_reason=restriction,
+                )
 
         final_metrics=metrics.finalize(
             paper=paper,market=strategy.market,vault=accounting.snapshot(),telemetry=telemetry,history=history,
             agent_config=agents,frame_count=len(frames),
         )
         from app.research_comparison.assumptions import capture_assumptions
-        return SimulationResult(
+        yield SimulationResult(
             research_assumptions=capture_assumptions(dataset, frames, scenario, market_profile),
             **(profile.evidence() if profile is not None else {}),
             engine_version=version.SIMULATION_ENGINE_VERSION,
@@ -406,7 +612,7 @@ class SimulationEngine:
             execution_assumptions_fingerprint=simulation_config.execution.fingerprint,
             orders=[o.model_dump(mode="json") for o in paper.all_orders()],
             fills=[f.model_dump(mode="json") for f in paper.fills.all()],
-            vault=accounting.snapshot(),accounting_ledger=accounting.ledger.entries(500),
+            vault=accounting.snapshot(),accounting_ledger=accounting.ledger.entries(LEDGER_RESULT_LIMIT),
             accounting_fingerprint=accounting.fingerprint,
             predictive_evaluation=shadow_evaluation.result() if predictive_model is not None else None,
         )

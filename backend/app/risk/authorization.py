@@ -41,6 +41,19 @@ class FinalQuoteAuthorization(BaseModel):
     reasons:list[str]
     created_at:datetime=Field(default_factory=utcnow)
 
+
+_FINGERPRINT_FIELDS = {
+    "quote_fingerprint", "evidence_fingerprint", "risk_fingerprint", "agent_fingerprint",
+    "market_version", "inventory_version", "perp_version", "reference_version", "agent_version",
+    "risk_version", "accounting_version", "accounting_fingerprint",
+}
+
+
+def recompute_authorization_fingerprint(authorization: FinalQuoteAuthorization) -> str:
+    """Recompute the existing digest from a retained authorization witness."""
+    return fingerprint(authorization.model_dump(include=_FINGERPRINT_FIELDS))
+
+
 def authorize(quotes,refs,decision:RiskDecision,agent=None,accounting=None,*,generalized_paper=False):
     if refs.is_generalized_paper != generalized_paper:
         raise ValueError("reference provenance does not match the authorization context")

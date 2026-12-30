@@ -161,7 +161,7 @@ test('asset defaults require a cryptographic match and use exact bounded form in
   assert.equal(assetReferenceIsValid('1e-13'), false);
 });
 
-test('scoped admission binds the selected generation and historical evidence independently of a catalog', async () => {
+async function scopedPortfolioFixture() {
   const { draft: { policy }, dec } = await assetFixture();
   const metadata = dec.profile.metadata;
   const metadata_fingerprint = dec.binding.metadata_fingerprint;
@@ -187,14 +187,13 @@ test('scoped admission binds the selected generation and historical evidence ind
   dec.binding = { ...dec.binding, binding_version: 'phase204-v1', catalog_fingerprint: null,
     scoped_evidence_fingerprint, asset_policy_fingerprint: policyHash };
   dec.profile.scoped_evidence_fingerprint = scoped_evidence_fingerprint;
-  assert.equal(checkedPaperAdmission(dec, scoped, policyHash), dec);
-  await verifyScopedPaperAdmission(dec);
-
-  const { checkedGeneralizedPortfolioPreview } = load('utils/generalizedPortfolio.js');
+  const unit = policy.hypothetical_accounting_unit;
+  const partition = {partition_id: 'xyz', unit, initial_capital: '20000'};
+  const allocation = {partition_id: 'xyz', instrument: metadata.identity, unit, amount: '10000'};
   const portfolioLeg = { identity: metadata.identity, selection: scoped.scoped_selection,
-    assumptions: { controls: policy.controls } };
+    assumptions: { controls: policy.controls, scenario: proposal.scenario, quote_unit: unit } };
   const draft = { portfolio_id: 'portfolio-fixture', network: 'MAINNET', legs: [portfolioLeg],
-    partitions: [{}], clock: { frame_count: 12 } };
+    partitions: [partition], allocations: [allocation], clock: { frame_count: 12 } };
   const binding = Object.fromEntries(['configuration', 'preview', 'partition', 'allocation', 'financial_units',
     'valuation', 'scenario_clock', 'risk'].map(key => [key + '_fingerprint', 'a'.repeat(64)]));
   const portfolio = {
@@ -203,12 +202,22 @@ test('scoped admission binds the selected generation and historical evidence ind
     source_authenticated: false, exchange_atomic_synchronization: false,
     config: { ...draft, contract_version: 'phase21-portfolio-research-v1',
       clock: { frame_count: 12, interval_seconds: 1 } },
-    evaluated_at: observed_at, valid_until, accounting: [{}], financial_bindings: [{}], initial_capital: {},
+    evaluated_at: observed_at, valid_until, accounting: [{partition, allocated_capital: '10000', unallocated_reserve: '10000'}],
+    financial_bindings: [{}], initial_capital: {},
     legs: [{ identity: metadata.identity, source: dec.scoped_evidence,
+      simulation_engine_version: 'phase10.1-v3', profile_fingerprint: dec.binding.profile_fingerprint,
       source_fingerprint: scoped_evidence_fingerprint, valid_until }],
     binding: { ...binding, leg_configuration_fingerprints: ['a'.repeat(64)],
       leg_source_fingerprints: [scoped_evidence_fingerprint] },
   };
+  return { dec, scoped, policyHash, draft, portfolio, partition, allocation };
+}
+
+test('scoped admission binds the selected generation and historical evidence independently of a catalog', async () => {
+  const { checkedGeneralizedPortfolioPreview } = load('utils/generalizedPortfolio.js');
+  const { dec, scoped, policyHash, draft, portfolio } = await scopedPortfolioFixture();
+  assert.equal(checkedPaperAdmission(dec, scoped, policyHash), dec);
+  await verifyScopedPaperAdmission(dec);
   assert.equal(await checkedGeneralizedPortfolioPreview(portfolio, draft), portfolio);
   await assert.rejects(checkedGeneralizedPortfolioPreview({ ...portfolio, execution_eligible: true }, draft),
     /Invalid generalized portfolio preview/);
@@ -219,6 +228,61 @@ test('scoped admission binds the selected generation and historical evidence ind
   dec.scoped_evidence.generation.source_fingerprint = 'b'.repeat(64);
   await assert.rejects(verifyScopedPaperAdmission(dec), /Invalid or unsupported/);
   await assert.rejects(checkedGeneralizedPortfolioPreview(portfolio, draft), /Invalid generalized portfolio preview/);
+});
+
+test('generalized portfolio requires a current explicit preparation and verifies unit-aware result evidence', async () => {
+  const { checkedGeneralizedPortfolioResult, generalizedPortfolioRunRequest } = load('utils/generalizedPortfolio.js');
+  const { researchPaperDefaults } = load('utils/replayEvidence.js');
+  const { portfolio, partition, allocation } = await scopedPortfolioFixture();
+  const request = generalizedPortfolioRunRequest(portfolio, Date.parse(observed_at));
+  assert.equal(generalizedPortfolioRunRequest(undefined), undefined);
+  assert.equal(generalizedPortfolioRunRequest(portfolio, Date.parse(valid_until)), undefined);
+  assert.deepEqual(request, {config: portfolio.config, expected: portfolio.binding, evaluated_at: portfolio.evaluated_at});
+  const ending = {equity: '9997.5', reserved_quote_capital: '136.5', reserved_margin: '27', available_headroom: '9000'};
+  const valuation = (metric, amount) => ({metric, status: 'PARTITION_ONLY', authority: 'NONE', reporting_unit: null,
+    exact_complete_total: null, rounded_complete_total: null,
+    partition_values: [{native: {partition_id: partition.partition_id, amount}, reason: 'REPORTING_UNIT_UNDECLARED'}]});
+  const payload = {contract_version: 'phase21-portfolio-execution-v1', scope: 'HYPOTHETICAL_PORTFOLIO_PAPER',
+    authority: 'NONE', read_only: true, execution_eligible: false, simulated: true, preview: portfolio,
+    execution_assumptions: researchPaperDefaults(), execution: {
+      legs: [{identity, amm_model: 'CONSTANT_PRODUCT', allocation, ending, status: 'COMPLETED_WITH_RESTRICTIONS',
+        simulation: {scenario: proposal.scenario, simulated: true, engine_version: 'phase10.1-v3',
+          market_profile_fingerprint: portfolio.legs[0].profile_fingerprint, run_fingerprint: 'e'.repeat(64),
+          dataset_fingerprint: 'f'.repeat(64), metrics: {frame_count: 12, fill_count: 2},
+          vault: {mode: 'PAPER', net_pnl_quote: '-2.5'}}}], frames: Array.from({length: 12}, () => ({})),
+      partitions: [{...partition, ...ending, equity: '19997.5', allocated_capital: '10000', unallocated_reserve: '10000'}],
+      equity: valuation('EQUITY', '19997.5'), pnl: valuation('NET_PNL', '-2.5'),
+      exposure: {gross: valuation('GROSS_EXPOSURE', '745')},
+    }};
+  const seal = async value => ({...value, result_fingerprint: await researchFingerprint(value)});
+  const evidence = await seal(payload);
+  assert.equal(await checkedGeneralizedPortfolioResult(evidence, request), evidence);
+  await assert.rejects(checkedGeneralizedPortfolioResult({...evidence, result_fingerprint: '0'.repeat(64)}, request));
+  for (const alter of [
+    wire => { wire.execution.legs[0].status = 'ELIGIBLE'; },
+    wire => { wire.execution.legs[0].allocation = {...allocation, amount: '12000'}; },
+    wire => { wire.execution.equity.rounded_complete_total = '19997.5'; },
+    wire => { wire.preview.binding.preview_fingerprint = 'f'.repeat(64); },
+  ]) {
+    const altered = structuredClone(payload);
+    alter(altered);
+    await assert.rejects(checkedGeneralizedPortfolioResult(await seal(altered), request));
+  }
+});
+
+test('generalized portfolio run forwards only the bound request and sanitizes stale errors', async t => {
+  const { portfolio } = await scopedPortfolioFixture();
+  const { generalizedPortfolioRunRequest } = load('utils/generalizedPortfolio.js');
+  const request = generalizedPortfolioRunRequest(portfolio, Date.parse(observed_at));
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/v1/portfolio-research/generalized/run');
+    assert.equal(init.signal, controller.signal);
+    assert.equal(init.cache, 'no-store');
+    assert.deepEqual(JSON.parse(init.body), request);
+    return new Response(JSON.stringify({detail: 'private trace'}), {status: 409});
+  });
+  await assert.rejects(api.generalizedPortfolioRun(request, controller.signal), /Market evidence expired or changed/);
 });
 
 test('generalized portfolio preview forwards cancellation and sanitizes errors', async t => {

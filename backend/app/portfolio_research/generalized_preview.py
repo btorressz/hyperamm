@@ -1,4 +1,5 @@
 """Prepare bounded portfolio configurations from retained public PAPER evidence."""
+from collections.abc import Callable
 from datetime import datetime
 from typing import Literal
 
@@ -104,7 +105,7 @@ def _leg_assessment(draft, leg, allocation, scope, evaluated_at):
     return assessment
 
 
-def _captured_configuration(draft, scopes, evaluated_at, *, preflight=False):
+def _captured_configuration(draft, scopes, evaluated_at, *, preflight=False, compiled=None):
     if len(draft.legs) != len(scopes):
         raise ValueError("portfolio scope count must match the configuration")
     _check_evidence_budget(scopes)
@@ -122,10 +123,12 @@ def _captured_configuration(draft, scopes, evaluated_at, *, preflight=False):
     for leg, scope in zip(draft.legs, scopes, strict=True):
         assessment = _leg_assessment(draft, leg, allocations[leg.identity.stable_key], scope, evaluated_at)
         if preflight:
-            admission, _ = assessment.finish()
+            admission, prepared = assessment.finish()
             if admission.status != "ELIGIBLE":
                 raise PortfolioPreviewRejected(admission.reason, leg.identity)
             paper_binding = admission.binding
+            if compiled is not None:
+                compiled.append((admission, prepared))
         else:
             paper_binding = assessment.configuration_binding()
         legs.append(PortfolioLegEvidence(
@@ -229,8 +232,7 @@ def _check_current(scopes, guards, now):
             raise PortfolioPreviewRejected("SCOPED_GENERATION_STALE", scope.metadata.identity)
 
 
-async def prepare_generalized_portfolio(draft: GeneralizedPortfolioDraft, discovery, preflight) -> GeneralizedPortfolioPreview:
-    """Resolve selected scopes and preflight independent legs in one existing slot."""
+async def _selected_sources(draft, discovery, *, allow_acquisition):
     draft = GeneralizedPortfolioDraft.model_validate(draft)
     if draft.network != discovery.network:
         raise PortfolioPreviewRejected("NETWORK_MISMATCH")
@@ -243,23 +245,30 @@ async def prepare_generalized_portfolio(draft: GeneralizedPortfolioDraft, discov
         selected.append(await _resolve(
             discovery, leg, resolve_collateral=(partitions[allocation.partition_id].collateral_requirement == "RESOLVED"
                                                 or (risk is not None and risk.mode == "SOURCE_CONSTRAINED")),
+            allow_acquisition=allow_acquisition,
         ))
-    scopes, guards = zip(*selected, strict=True)
+    return tuple(zip(*selected, strict=True))
+
+
+def _compile_preview(draft, scopes, evaluated_at, *, compiled=None):
+    captured = _captured_configuration(draft, scopes, evaluated_at, preflight=True, compiled=compiled)
+    legs, accounting, financial, initial_capital = captured
+    valid_until = min(leg.valid_until for leg in legs)
+    return GeneralizedPortfolioPreview(
+        config=draft, legs=legs, accounting=accounting, financial_bindings=financial,
+        initial_capital=initial_capital, evaluated_at=evaluated_at, valid_until=valid_until,
+        binding=_binding(draft, *captured, evaluated_at, valid_until),
+    )
+
+
+async def prepare_generalized_portfolio(draft: GeneralizedPortfolioDraft, discovery, preflight) -> GeneralizedPortfolioPreview:
+    """Resolve selected scopes and preflight independent legs in one existing slot."""
+    scopes, guards = await _selected_sources(draft, discovery, allow_acquisition=True)
     evaluated_at = discovery.paper_evaluated_at()
     _check_current(scopes, guards, evaluated_at)
     _check_evidence_budget(scopes)
 
-    def compile_configuration():
-        captured = _captured_configuration(draft, scopes, evaluated_at, preflight=True)
-        legs, accounting, financial, initial_capital = captured
-        valid_until = min(leg.valid_until for leg in legs)
-        return GeneralizedPortfolioPreview(
-            config=draft, legs=legs, accounting=accounting, financial_bindings=financial,
-            initial_capital=initial_capital, evaluated_at=evaluated_at, valid_until=valid_until,
-            binding=_binding(draft, *captured, evaluated_at, valid_until),
-        )
-
-    preview = await preflight(compile_configuration)
+    preview = await preflight(lambda: _compile_preview(draft, scopes, evaluated_at))
     now = discovery.paper_evaluated_at()
     _check_current(scopes, guards, now)
     if not preview.evaluated_at <= now < preview.valid_until:
@@ -270,6 +279,10 @@ async def prepare_generalized_portfolio(draft: GeneralizedPortfolioDraft, discov
 async def verify_current_portfolio_sources(preview: GeneralizedPortfolioPreview, discovery) -> None:
     """Check retained sources with no refresh. A different source needs a new preview."""
     preview = GeneralizedPortfolioPreview.model_validate(preview)
+    await _current_portfolio_guard(preview, discovery)
+
+
+async def _current_portfolio_guard(preview, discovery) -> Callable[[], None]:
     now = discovery.paper_evaluated_at()
     if not preview.evaluated_at <= now < preview.valid_until:
         raise PortfolioPreviewRejected("SCOPED_GENERATION_STALE")
@@ -281,7 +294,12 @@ async def verify_current_portfolio_sources(preview: GeneralizedPortfolioPreview,
             raise PortfolioPreviewRejected("SCOPED_BINDING_MISMATCH", leg.identity)
         selected.append((scope, guard))
     scopes, guards = zip(*selected, strict=True)
-    now = discovery.paper_evaluated_at()
-    _check_current(scopes, guards, now)
-    if not preview.evaluated_at <= now < preview.valid_until:
-        raise PortfolioPreviewRejected("SCOPED_GENERATION_STALE")
+
+    def verify_current():
+        now = discovery.paper_evaluated_at()
+        _check_current(scopes, guards, now)
+        if not preview.evaluated_at <= now < preview.valid_until:
+            raise PortfolioPreviewRejected("SCOPED_GENERATION_STALE")
+
+    verify_current()
+    return verify_current

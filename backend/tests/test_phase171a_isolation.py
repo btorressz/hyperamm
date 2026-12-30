@@ -29,7 +29,8 @@ def test_portfolio_contract_package_does_not_own_runtime_or_api():
         "accounting.py", "exposure.py", "risk.py", "temporal.py",
         "scenarios.py", "stress.py", "metrics.py",
         "preview.py", "terminal.py", "terminal_models.py", "charts.py",
-        "generalized.py", "generalized_preview.py", "capital.py", "valuation.py"}
+        "generalized.py", "generalized_preview.py", "capital.py", "valuation.py", "execution.py",
+        "generalized_execution.py", "generalized_execution_models.py", "generalized_execution_verification.py"}
     combined="\n".join(p.read_text() for p in py)
     for forbidden in (
         "place_order(", "sign_transaction(", "send_order(", "app.state",
