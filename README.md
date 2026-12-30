@@ -5,7 +5,9 @@
 
 > **Open source · active development · local/single-operator architecture.** This repository is an engineering and research project, **not** a production-ready trading service, investment product, custody system or verified profitable strategy. PAPER/DEMO is the default. Signed TESTNET is blocked after Audit 4.0H-B. No mainnet trading, withdrawal, transfer or bridging path is implemented.
 
-## Current project status — Phase 20 market research
+## Current project status — Phase 21 portfolio preparation
+
+The versioned local preview prepares hypothetical portfolios of up to eight qualified Core and HIP-3 perpetuals. It binds each leg to retained evidence and reconciles capital in separately declared collateral and margin partitions. The Portfolio Research workspace runs the existing native BTC, ETH and SOL workflows. [Portfolio and risk model](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Phase 21.0–21.1 acceptance](docs/PHASE21_0_1_ACCEPTANCE.md)
 
 Market Explorer searches the retained Hyperliquid Core and HIP-3 inventory and filters each retained namespace before pagination. The results show coverage and offer public observations for a bounded page on request. Select a market to inspect its capabilities, indicative book, lifecycle and financial evidence. Open Generalized PAPER from a qualified selection to choose either AMM, prepare a hypothetical scenario, check eligibility and explicitly run the simulation. Saved receipts remain available in Research History. [Explorer acceptance](docs/PHASE20_6_EXPLORER_ACCEPTANCE.md) · [Scoped PAPER architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md)
 

@@ -1,5 +1,7 @@
 # HyperAMM — Codebase & Repository Guide
 
+Phase 21 portfolio preparation extends `backend/app/portfolio_research/` with generalized scenario declarations, partition accounting, explicit valuations and offline-verifiable preview evidence. The portfolio preview route uses the existing scoped discovery and bounded Generalized PAPER preflight. Phase 17 execution and Phase 19 receipt verification retain their versioned contracts. [Phase 21 architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md)
+
 Phase 20.0 and 20.1 reuse `MarketUniverseDiscovery` for both authoritative research catalogs and read-only namespace browsing. `market_universe_scopes.py` defines versioned page and generation evidence. The existing API router exposes `GET /market-universe/namespaces`, `/market-universe/markets` and `/market-universe/metadata` under `/api/v1`. Market Explorer binds continuation requests to retained snapshots. The lifespan owns transport, budget and shutdown for both discovery paths. [Phase 20 architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md)
 
 Phase 20.2 and 20.3 derive current capability decisions in `market_capabilities.py`. The same `MarketSummaryObservations` owner supports authoritative-catalog summaries and separately versioned scoped contexts and books. The existing Explorer Details panel uses the scoped POST for the selected market. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
