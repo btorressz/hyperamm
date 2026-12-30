@@ -11,10 +11,19 @@ explorer, PORTFOLIO = portfolio.explorer, portfolio.PORTFOLIO
 
 
 async def acceptance(page, report, _choose_mode, capture, passed):
+    page.set_default_timeout(60_000)
     draft = await portfolio.make_draft(page)
     for leg in draft["legs"]:
         leg["assumptions"]["trace_max_points"] = 3
         leg["assumptions"]["economics"]["funding_interval_seconds"] = 3
+    stress_bodies = []
+
+    async def retain_response(route):
+        response = await route.fetch(timeout=120_000)
+        stress_bodies.append(await response.body())
+        await route.fulfill(response=response)
+
+    await page.route(f"**{PORTFOLIO}/stress", retain_response)
     await page.goto(explorer.BASE + "/#/portfolio-research")
     await page.get_by_text("Generalized portfolio execution", exact=True).click()
     await page.get_by_role("textbox", name="Generalized portfolio configuration JSON").fill(json.dumps(draft))
@@ -41,8 +50,8 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     async with page.expect_response(f"**{PORTFOLIO}/stress", timeout=120_000) as completed:
         await run.click()
     response = await completed.value
-    assert response.ok, (response.status, (await response.text())[:1500])
-    body = await response.json()
+    assert response.ok, (response.status, stress_bodies[-1][:1500])
+    body = json.loads(stress_bodies[-1])
     request = response.request.post_data_json
     assert request["portfolio"] == {"config": preview["config"], "expected": preview["binding"],
                                     "evaluated_at": preview["evaluated_at"]}
@@ -53,7 +62,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     assert body["stressed"]["datasets"][1] != body["baseline"]["datasets"][1]
     assert body["agents"]["advisers"][1]["market_eligibility"]["status"] == "READY"
     stressed = body["stressed"]["execution"]["frames"][2]["legs"][1]
-    assert stressed["local_risk_state"] == "HALT" and not stressed["authorized_quotes"]
+    assert stressed["local_risk_state"] == "HALT" and not stressed["authorized_quotes"], stressed
     assert report["writes"] == [PORTFOLIO + "/preview", PORTFOLIO + "/stress"]
     passed("One coordinated comparison retains the common prefix and a local HALT despite favorable discovery advice")
 
@@ -75,7 +84,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     restored = page.get_by_role("region", name="Restored research").get_by_role("region", name="Generalized portfolio stress comparison")
     await expect(restored.get_by_text("Receipt ID", exact=False)).to_be_visible(timeout=20000)
     assert len(report["writes"]) == 2
-    report["comparison_receipt"] = {"job_id": job, "bytes": len(await response.body())}
+    report["comparison_receipt"] = {"job_id": job, "bytes": len(stress_bodies[-1])}
     passed("Verified persisted stress comparison reopens in Research History without additional research submissions")
 
 
