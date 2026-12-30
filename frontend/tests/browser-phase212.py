@@ -52,17 +52,16 @@ async def make_draft(page):
 
 async def acceptance(page, report, _choose_mode, capture, passed):
     draft = await make_draft(page)
-    previews, run_sizes = [], []
+    previews, run_bodies = [], []
 
     async def record_preview(route):
         response = await route.fetch()
-        if response.ok:
-            previews.append(await response.json())
+        previews.append(await response.json())
         await route.fulfill(response=response)
 
     async def record_run(route):
         response = await route.fetch()
-        run_sizes.append(len(await response.body()))
+        run_bodies.append(await response.body())
         await route.fulfill(response=response)
 
     await page.route(f"**{PORTFOLIO}/preview", record_preview)
@@ -81,7 +80,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
         async with page.expect_response(f"**{PORTFOLIO}/preview") as response:
             await prepare.click()
         prepared = await response.value
-        assert prepared.ok, await prepared.text()
+        assert prepared.ok, previews[-1]
         await expect(run).to_be_enabled()
         return previews[-1]
 
@@ -97,14 +96,14 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     async with page.expect_response(f"**{PORTFOLIO}/run") as response:
         await run.click()
     completed = await response.value
-    assert completed.ok, await completed.text()
+    assert completed.ok, run_bodies[0][:1000]
     assert completed.request.post_data_json == {"config": prepared["config"], "expected": prepared["binding"],
                                                  "evaluated_at": prepared["evaluated_at"]}
     assert writes == [PORTFOLIO + "/preview", PORTFOLIO + "/preview", PORTFOLIO + "/run"]
     summary = page.get_by_role("region", name="Generalized portfolio result")
     await expect(summary.get_by_text("xyz:GOLD", exact=True)).to_be_visible()
     await expect(summary.get_by_text("Concentrated Liquidity", exact=True)).to_be_visible()
-    await capture("generalized-portfolio", ".generalizedPortfolio", viewports=((390, 844), (1440, 1000)))
+    await capture("generalized-portfolio", ".generalizedPortfolio", anchor=summary, viewports=((390, 844), (1440, 1000)))
     passed("One explicit run uses the exact reviewed binding and renders both AMM models and reconciled capital")
 
     await page.get_by_text("Restore previous research", exact=True).click()
@@ -113,7 +112,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     restored = page.get_by_role("region", name="Restored research").get_by_role("region", name="Generalized portfolio result")
     await expect(restored.get_by_text("Receipt ID", exact=False)).to_be_visible()
     assert len(writes) == 3
-    report["generalized_result"] = {"job_id": job, "bytes": run_sizes[0]}
+    report["generalized_result"] = {"job_id": job, "bytes": len(run_bodies[0])}
     passed("Research History validates and displays the persisted portfolio receipt without starting another run")
 
 

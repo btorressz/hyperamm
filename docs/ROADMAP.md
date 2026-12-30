@@ -53,8 +53,9 @@
 | 20.4 and 20.5 | MERGED PR #118 | Scoped Generalized PAPER admission, both existing AMMs, editable asset-family presets and generation-independent historical receipts. [Architecture](PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](PHASE20_4_5_ACCEPTANCE.md) |
 | 20.6 | MERGED PR #119 | Retained-market search and metadata filters, responsive Explorer, bounded page observations and selected capability and research evidence. [Acceptance](PHASE20_6_EXPLORER_ACCEPTANCE.md) |
 | 20.7 | MERGED PR #120 · CONDITIONAL | Repeatable bounded provider coverage, independent numerical and durability verification, and final Phase 20 disposition. [Coverage](PHASE20_PERP_COVERAGE_MATRIX.md) · [Acceptance](PHASE20_MARKET_ACCEPTANCE.md) |
-| 21.0 and 21.1 | DRAFT REVIEW | Canonical multi-perpetual portfolio preview, per-leg evidence, and unit-aware capital partitions, reservations and valuation. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](PHASE21_0_1_ACCEPTANCE.md) |
-| 21.2–21.6 | PLANNED | Coordinated simulation, funding and stress, portfolio intelligence, terminal and final acceptance. [Execution handoff](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#phase-212-handoff) |
+| 21.0 and 21.1 | MERGED PR #121 | Canonical multi-perpetual portfolio preview, per-leg evidence, and unit-aware capital partitions, reservations and valuation. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](PHASE21_0_1_ACCEPTANCE.md) |
+| 21.2 | DRAFT REVIEW | Shared-clock PAPER execution, quote coordination, allocated-capital accounting and durable receipts. [Architecture](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#coordinated-execution) · [Acceptance](PHASE21_2_ACCEPTANCE.md) |
+| 21.3–21.6 | PLANNED | Portfolio funding and stress, agent boundaries, institutional analytics and broader acceptance. [Handoff](PHASE21_PORTFOLIO_AND_RISK_MODEL.md#phase-213-and-214-handoff) |
 
 ## Phase 6 extension points
 

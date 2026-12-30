@@ -1,6 +1,6 @@
 # HyperAMM — Project Summary
 
-Phase 21.0 and 21.1 prepare generalized perpetual portfolios on one configured network. The local preview combines independently qualified market evidence, hypothetical scenario assumptions and exact accounting for independent capital pools. A reporting total requires compatible financial units or explicit directional valuations. Multi-market simulation is a Phase 21.2 deliverable. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md)
+Phase 21.2 runs bounded hypothetical portfolios of independently qualified Core and HIP-3 perpetuals. Both existing AMMs advance on the same modeled grid within one shared research-worker job. The portfolio constrains candidate orders before matching, reconciles capital in each dedicated partition and retains a versioned receipt for offline review. Comparable totals depend on explicit financial-unit evidence. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_2_ACCEPTANCE.md)
 
 Phase 20.0 and 20.1 add read-only namespace inventory and on-demand Core and HIP-3 metadata pages. Market Explorer distinguishes page coverage from full inventory and namespace coverage. Legacy summaries, Generalized PAPER and advisory evidence bind to the authoritative research catalog. [Architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
 

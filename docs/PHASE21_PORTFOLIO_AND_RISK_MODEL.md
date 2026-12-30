@@ -1,6 +1,6 @@
-# Phase 21.0 and 21.1 portfolio and risk model
+# Phase 21 portfolio and risk model
 
-Phase 21 adds bounded, local preparation for hypothetical portfolios of Core and HIP-3 perpetuals. Each market carries its own assumptions, scope and financial evidence. A preview qualifies a configuration for inspection and future preparation. Its authority is `NONE` and its execution eligibility is false.
+Phase 21 prepares and runs bounded hypothetical portfolios of Core and HIP-3 perpetuals. Each market carries its own assumptions, scope and financial evidence. A preview qualifies the configuration for inspection and binds an explicit run request. Its authority is `NONE` and its execution eligibility is false.
 
 ## Contracts and ownership
 
@@ -11,8 +11,8 @@ Phase 21 adds bounded, local preparation for hypothetical portfolios of Core and
 | Source | Native supported research profiles | Phase 20 retained namespace generation, metadata, scoped PAPER evidence and optional selected collateral resolution |
 | Capital | One hypothetical quote-equity budget | Distinct pools, each with a native financial unit and separate reserve, allocations and encumbrances |
 | Clock | Native scenario clock and temporal analysis of run observations | Explicit modeled scenario grid, funding boundaries and valuation observation schedule |
-| API | `/preview`, `/run`, `/analyze`, `/stress` and `/terminal` under the portfolio prefix | `POST /api/v1/portfolio-research/generalized/preview` |
-| Durable review | Existing Phase 19 native result and lifecycle verification | Standalone immutable configuration preview with offline validation. Execution receipt publication belongs to Phase 21.2. |
+| API | `/preview`, `/run`, `/analyze`, `/stress` and `/terminal` under the portfolio prefix | `/generalized/preview` prepares and `/generalized/run` explicitly starts coordinated research |
+| Durable review | Existing Phase 19 native result and lifecycle verification | Immutable preview, coordinated evidence and a Phase 19 receipt validated offline |
 
 `generalized.py` owns the validated configuration and directed capital-to-PAPER assumptions. `generalized_preview.py` resolves the selected scopes and binds their existing PAPER compiler inputs. `capital.py` reuses the native exact allocation arithmetic with a canonical instrument cohort. `valuation.py` applies the existing financial-unit model to accounting and monetary exposure. Phase 17's temporal owner supplies the common modeled timestamp calculation. Phase 20's preflight qualifies both Constant Product and Concentrated Liquidity using their existing asset controls and precision normalization. [Phase 17 contracts](PHASE171A_CONTRACTS.md) · [Phase 20 PAPER architecture](PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md)
 
@@ -28,7 +28,7 @@ Each leg binds its actual metadata receipt time, generation creation and expiry,
 
 The configured UTC start and interval produce frame timestamps `start + index × interval` for zero-based indexes. The interval is 1–60 seconds and the shared grid holds 2–120 frames per leg. A valuation stride selects the first, every stride-th and final frame. The initial capital report uses the first frame. Per-leg funding follows existing UTC epoch boundaries, begins after the initial frame, requires a full interval in the window and places each boundary on a modeled frame. These dates are independent of provider receipt, provider event and preview evaluation times.
 
-`MODELED_ALIGNED` describes the declared hypothetical grid. Future observations still need their own completeness and comparability checks. Native temporal results retain `FINAL_ONLY`, `INCOMPARABLE` and `UNAVAILABLE` where appropriate. Missing observations have no interpolated substitutes. Synthetic alignment provides no historical correlation evidence.
+`MODELED_ALIGNED` describes the declared hypothetical grid. Results bind each market to every timestamp on that grid. Native temporal results retain `FINAL_ONLY`, `INCOMPARABLE` and `UNAVAILABLE` where appropriate. Missing observations have no interpolated substitutes. Synthetic alignment provides no historical correlation evidence.
 
 | Generalized preparation limit | Bound |
 | --- | --- |
@@ -39,7 +39,7 @@ The configured UTC start and interval produce frame timestamps `start + index ×
 | Selected scoped source evidence | 128,000 serialized bytes across legs |
 | Serialized request and response | 65,536 and 192,000 bytes respectively |
 
-These are local configuration and preflight bounds. Phase 21.2 and Phase 21.6 own multi-market runtime and scaling acceptance. Acquisition is limited to selected retained namespaces. The existing owners retain weighted deadlines, 429 backoff, 900 weight per rolling minute, three discovery workers, six admitted acquisitions, 48 waiters, 16 retained scoped generations and 12,288 retained records. Existing discovery pages remain capped at 100 rows. The separate observation owner retains its 13 selected instruments, three active acquisitions and 24 cache entries. Preparation uses the existing bounded preflight slot and does not enter the shared simulation execution slot.
+These bounds apply to local configuration and preflight. Phase 21.2 adds separate runtime retention limits. Phase 21.6 owns broader scaling acceptance. Acquisition is limited to selected retained namespaces. The existing owners retain weighted deadlines, 429 backoff, 900 weight per rolling minute, three discovery workers, six admitted acquisitions, 48 waiters, 16 retained scoped generations and 12,288 retained records. Existing discovery pages remain capped at 100 rows. The separate observation owner retains its 13 selected instruments, three active acquisitions and 24 cache entries. Preparation uses the existing bounded preflight slot and does not enter the shared simulation execution slot.
 
 ## Partition capital and reservations
 
@@ -85,8 +85,40 @@ Preview is a bounded, no-store local POST. Shape and validation failures return 
 
 Captured previews contain the canonical declaration, source evidence, compiled PAPER input bindings and the derived accounting report. Offline model validation verifies those relationships and configuration fingerprints against captured inputs, using no provider calls. Verification rebuilds the deterministic binding with the captured compiler version. A future engine upgrade needs a compatible verifier for historical Phase 21 previews. These fingerprints bind consistency and do not authenticate the exchange. The same configuration and sources can be inspected after retirement. Current retained-source checks remain separate. Existing journal storage, backup, historical receipts, venue intent quarantine and Emergency Kill remain under Phase 19 owners. [Recovery runbook](PHASE19_RECOVERY_RUNBOOK.md)
 
-## Phase 21.2 handoff
+## Coordinated execution
 
-Consume the validated portfolio configuration, canonical leg identities and retained evidence, per-leg AMM policy and synthetic scenario, compiled PAPER input bindings, modeled clock, independent partition and allocation snapshots, reservation headroom, directional valuations and exposure ceilings. Revalidate the draft and complete selected cohort, policy and engine versions, source freshness and retained generations, partition source compatibility and current admission before entering the worker. Repeat the existing barrier at actual modeled execution start. Reject the whole request on substitution, retired evidence, incompatible clocks or incomplete capital mapping.
+`POST /api/v1/portfolio-research/generalized/run` accepts `phase21-portfolio-execution-v1` with a generalized configuration, the expected preview binding and the reviewed evaluation time. The server resolves the same retained namespace generations, independently compiles and preflights every selected leg in one existing preflight slot, and compares the complete reconstructed preview binding. The worker checks the cohort after preflight, at admission and immediately before advancing the first modeled frame. Any missing, changed, retired or expired required source closes the run as a whole. After modeled start, the cohort uses captured source inputs and the existing synthetic frames through completion. Execution shares the nonqueued worker and its optional Redis lease with native PAPER, scoped PAPER, native portfolio, replay and optimization. [Admission](../backend/app/portfolio_research/execution.py) · [Worker](../backend/app/simulation/executor.py)
 
-Use one admission to the existing shared simulation executor for the entire future portfolio job. The worker will need to own the common modeled clock, per-leg state and shared partition reservations within that job. Calling public single-market submission entry points from inside the portfolio job would try to acquire the same worker again. Publish a durable portfolio receipt only after execution and validation complete, through the existing research journal. Phase 21.2 owns coordination and dynamic risk. Phase 21.3 owns portfolio funding and stress. The remaining gates include broader Testnet qualification and separate signed venue acceptance. [Phase 20 limitations](PHASE20_MARKET_ACCEPTANCE.md)
+At each timestamp, the simulation engine advances every market through its market update, resting-order fills, funding, marking and local quote pipeline. The coordinator gathers the locally approved ladders and current encumbrances for the whole cohort before accepting a new quote level. It processes markets by canonical instrument key and prioritizes the lowest level index, with ASK preceding BID at a tie. A later market sees the earlier markets’ actual post-matching state and the current resting state of all remaining markets. Priority is deterministic and can affect how much of a shared reservation budget each market receives. [Coordinator](../backend/app/portfolio_research/generalized_execution.py)
+
+The coordinator can remove locally approved levels. The same engine reapplies precision, minimum notional, capital and margin checks to the restricted ladder before issuing a new `FinalQuoteAuthorization`. `OrderManager` confirms cancellation before replacement, reevaluates actual encumbrances before each new submit and defers further submissions if an immediate fill invalidates the authorization. Each closing frame records the remaining orders, market and partition encumbrances, and the decisions that governed matching. Constant Product and Concentrated Liquidity use separate virtual reserves, strategy inputs, supervisors, local risk and accounting. [Simulation engine](../backend/app/simulation/engine.py)
+
+The default matching policy uses existing baseline PAPER assumptions. The versioned run request can explicitly bind `MODELED_CROSSING` assumptions from the existing PAPER adapter. The captured scope and selected scenario continue to bind the independent leg compiler under either matching policy. Synthetic depth, fills and funding carry hypothetical provenance. [PAPER matching assumptions](../backend/app/execution/research.py)
+
+## Runtime capital and limits
+
+A leg’s spendable amount is the smaller of its declared allocation and its current qualified equity, floored at zero for authorization. Economic equity retains negative values. The partition equity is its initial capital plus the sum of the leg P&L in the partition unit. This includes the unallocated reserve once. Fees and funding already reflected in ledger equity are reported independently. Position notional, the remaining quote reservations and incremental modeled margin reduce available headroom as encumbrances.
+
+For a hypothetical PAPER quote–to–partition mapping, a PAPER amount is divided by the declared quote units per partition unit. A source-constrained mapping multiplies by its declared collateral units per PAPER quote. Encumbrances round up to 18 partition decimals and leg net P&L rounds down to that precision. The ledger preserves the original PAPER amounts and the runtime capital evidence preserves the conversion residual numerators. Reporting conversions use the specified rate at the exact valuation timestamp. A missing scheduled rate leaves complete normalized equity, P&L or exposure unavailable according to the existing valuation statuses. [Runtime balances](../backend/app/portfolio_research/generalized_execution.py) · [Reporting valuation](../backend/app/portfolio_research/valuation.py)
+
+| Declared limit | Runtime check |
+| --- | --- |
+| Allocation fraction | A leg’s declared allocation divided by the initial capital of its owning partition |
+| Partition reservation capacity | Sum of remaining quote notional and incremental margin reservations in the partition |
+| Capital utilization | Sum of position, quote and incremental margin encumbrances divided by combined spendable allocated capital in the owning partition |
+| Leg gross exposure | Greater of absolute position notional and worst-case directional notional if existing and proposed orders on either side fill |
+| Portfolio gross exposure | Sum of worst-case leg gross values in the declared comparable unit |
+| Market concentration | Worst-case gross exposure of the market divided by the portfolio’s comparable spendable allocated capital |
+| DEX concentration | Sum of worst-case leg gross exposures within the DEX divided by the portfolio’s comparable spendable allocated capital |
+
+Pending replacements remain exposed until confirmation. For a matched slot, the projection uses the greater of the remaining and desired quantity, and the greater of their notionals. A partial fill updates the position and only releases the filled quantity’s pending reservation. A risk-increasing quote subject to a leg gross ceiling requires that leg’s scheduled valuation. A portfolio gross ceiling or a concentration limit requires comparable valuations for the whole cohort. An independently verified reducing quote can pass those tests when its entire side, including resting orders, stays within the current position. The quote must still satisfy the native capital and local risk checks. Signed notional and gross notional remain distinct reporting measures.
+
+## Durable evidence and bounds
+
+The result records every shared frame, per-leg statuses, scoped PAPER bindings, market results, final orders and fills, ledger, accounting snapshots, portfolio decisions and result fingerprint. Existing Phase 19 storage commits a completed receipt only after validation of the entire cohort. The receipt inspector rebuilds the captured inputs and reconciles orders, decisions, fills, fees, funding, and final balances without current metadata. Historical lookup and verified staged restore provide read-only evidence. [Receipt verification](../backend/app/recovery/receipts.py)
+
+Execution permits up to 100 active orders, 1,000 retained submissions and 1,000 retained fills per leg, and up to 500 ledger entries per leg. Before preflight, twice the declared levels per side times frames per leg must fit the retained submission bound. The complete result has a 4 MiB response limit. The existing requests, cohort, clock and source limits still apply. The acceptance report gives measured execution at each supported cohort size. [Acceptance](PHASE21_2_ACCEPTANCE.md)
+
+## Phase 21.3 and 21.4 handoff
+
+Phase 21.3 can consume the common timestamps, per-leg ledger and funding events, mark and position evidence and reconciled partition equity for controlled portfolio stress. Phase 21.4 can consume local supervisory fingerprints, existing engine metrics and bounded traces, local risk states, and the recorded portfolio coordination decisions. Where the selected research margin model supports them, per-leg market-risk results retain modeled margin and liquidation-headroom evidence. Source generation, compiler and engine bindings accompany each completed result and distinguish hypothetical evidence from source-qualified observations. [Acceptance](PHASE21_2_ACCEPTANCE.md)

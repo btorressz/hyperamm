@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 21.0 and 21.1
+## Unreleased · Phase 21.2
+
+- Run a reviewed generalized portfolio in the existing shared PAPER research worker. Coordinate local AMM ladders using actual resting reservations, current allocated equity and declared portfolio exposure limits.
+- Return per-leg and partition financial evidence and retain offline-verifiable receipts in Research History. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_2_ACCEPTANCE.md)
+
+## Phase 21.0 and 21.1 · merged PR #121
 
 - Add a local preview for up to eight qualified perpetuals with independently bound namespace evidence, a deterministic hypothetical clock and explicit per-leg AMM settings.
 - Reconcile capital within independent partitions and support hypothetical reservations and reporting valuations through exact, unit-aware accounting. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_0_1_ACCEPTANCE.md)
