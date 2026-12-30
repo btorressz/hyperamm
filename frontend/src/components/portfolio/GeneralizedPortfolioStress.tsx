@@ -83,7 +83,7 @@ export function GeneralizedStressForm({preview, disabled, run}: {preview: Genera
               {row && <><label>{magnitude} for {label} <input inputMode="decimal" required pattern={decimalPattern}
                 value={row.magnitude} onChange={e => update(key, {magnitude: e.target.value})}/></label>
               {transmission && leader !== key && <label>Lag frames for {label}<input type="number" min={0}
-                max={Math.max(0, Number(duration) - 1)} value={row.lag_frames ?? 0}
+                max={Math.max(0, preview.config.clock.frame_count - Number(onset) - Number(duration))} value={row.lag_frames ?? 0}
                 onChange={e => update(key, {lag_frames: Number(e.target.value)})}/></label>}
               {liquidity && <><label>Spread multiplier for {label}<input inputMode="decimal" pattern={decimalPattern}
                 value={row.spread_multiplier ?? ''} onChange={e => update(key, {spread_multiplier: e.target.value || null})}/></label>
