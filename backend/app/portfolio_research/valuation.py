@@ -14,11 +14,11 @@ from .capital import (
     CapitalEvidence, CapitalId, MAX_CAPITAL_PARTITIONS, MAX_PARTITION_ALLOCATIONS, PORTFOLIO_CAPITAL_CONTEXT,
     PartitionAccountingSnapshot, ZERO,
 )
-from .config import ExactPortfolioDecimal, portfolio_ratio
+from .config import ExactPortfolioDecimal, MAX_PORTFOLIO_CAPITAL, portfolio_ratio
 
 PortfolioMetric = Literal[
     "INITIAL_CAPITAL", "ALLOCATED_CAPITAL", "UNALLOCATED_RESERVE", "CASH", "EQUITY",
-    "REALIZED_PNL", "UNREALIZED_PNL", "FEES", "FUNDING", "RESERVED_CAPITAL",
+    "REALIZED_PNL", "UNREALIZED_PNL", "NET_PNL", "FEES", "FUNDING", "RESERVED_CAPITAL",
     "GROSS_EXPOSURE", "SIGNED_NOTIONAL",
 ]
 NONNEGATIVE_METRICS = frozenset({"INITIAL_CAPITAL", "ALLOCATED_CAPITAL", "UNALLOCATED_RESERVE",
@@ -41,6 +41,20 @@ NativeReportAmount = Annotated[
 ReportDecimal = Annotated[
     Decimal,
     BeforeValidator(bounded_exact_decimal),
+    PlainSerializer(lambda amount: format(amount, "f"), return_type=str, when_used="json"),
+]
+
+
+def _modeled_base_quantity(value) -> Decimal:
+    amount = bounded_exact_decimal(value)
+    if amount.copy_abs() > MAX_PORTFOLIO_CAPITAL:
+        raise ValueError("modeled base quantity exceeds the portfolio bound")
+    with localcontext(PORTFOLIO_CAPITAL_CONTEXT):
+        return amount.normalize() if amount else ZERO
+
+
+ModeledBaseQuantity = Annotated[
+    Decimal, BeforeValidator(_modeled_base_quantity),
     PlainSerializer(lambda amount: format(amount, "f"), return_type=str, when_used="json"),
 ]
 
@@ -215,7 +229,7 @@ class LegNotionalExposure(CapitalEvidence):
     partition_id: CapitalId
     unit: RiskFinancialUnit
     valuation_at: UtcDatetime
-    base_quantity: ExactPortfolioDecimal
+    base_quantity: ModeledBaseQuantity
     signed_notional: NativeReportAmount | None
 
     @model_validator(mode="after")
