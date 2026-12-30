@@ -1,0 +1,37 @@
+# Phase 20.2 and 20.3 capability and observation contracts
+
+Market Explorer can inspect a selected Core or HIP-3 perpetual from a retained discovery generation. Scoped discovery continues to carry `authority: NONE`, `paper_research_eligible: false`, and `execution_eligible: false`. The capability response is a separate evidence decision. [Scoped discovery](PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](PHASE20_2_3_ACCEPTANCE.md)
+
+## Request and evidence identity
+
+`POST /api/v1/market-universe/scoped-observations` returns `phase2023-v1` evidence with `Cache-Control: no-store`. Each selection supplies a network through the request and binds DEX, instrument name, generation identifier and metadata fingerprint. The server resolves the canonical contract type, source coin, provider-local position, source fingerprint and receipt time from its retained state. An unknown name returns 404. Stale, conflicting or mismatched evidence returns 409. Disabled acquisition returns 503. A recovered read-only application rejects this POST at its existing middleware boundary. A GET or HEAD cannot initiate provider work.
+
+The request supports up to 13 distinct selections. `observe: false` evaluates capabilities without provider requests. `include_book: true` and an explicit `scenario` each require a single selection. Market Explorer uses one selected row and sends a book request only for Details. The legacy `POST /api/v1/market-universe/market-summaries` continues to use its independently versioned authoritative catalog fingerprint. [API owner](../backend/app/api/market_universe.py) · [Observation owner](../backend/app/market_data/market_summaries.py)
+
+## Independent decisions
+
+| Decision | Required evidence |
+| --- | --- |
+| `DISCOVERED` | Retained, qualified, source-bound metadata. A known delisted row can still be discovered. |
+| `OBSERVED` | Current independent qualified context or selected book evidence. Field statuses and source clocks remain separate. |
+| `PAPER_ELIGIBLE` | An explicit scenario admitted by the existing Generalized PAPER owner against the retained authoritative catalog. Before admission the registry reports the missing catalog or scenario, or an evidence restriction. |
+| `OPERATIONAL_ELIGIBLE` | Restricted in this contract. An already configured native operational market receives a separate reason and keeps the runtime's established authority chain. |
+| `VENUE_ACCEPTED` | Restricted in this contract. It carries no signed venue evidence. |
+
+The evaluator returns stable reason codes, supporting fingerprints, evaluation time and an evidence deadline. Listing, trading state, precision, price, funding, collateral, units, margin and curve readiness remain independent. Unknown trading state is preserved. An explicit pause, halt or delisting blocks PAPER candidacy. Constant Product and Concentrated Liquidity use the existing scenario compiler. A successful preflight qualifies the selected curve for the submitted scenario only. Scoped previews can reuse the existing one-slot preflight if a matching authoritative catalog is already retained. Execution completion continues to be an immutable PAPER receipt from the existing run API. [Capability evaluator](../backend/app/market_data/market_capabilities.py) · [PAPER admission](../backend/app/simulation/generalized_market_profiles.py)
+
+## Public data and financial units
+
+The context adapter uses official scoped `metaAndAssetCtxs`. It compares the ordered metadata and its financial and trading-state fingerprint against the retained scope before indexing contexts. Delisted rows retain their original positions. A shortened array, malformed scope, or incompatible row identity fails closed. An independently qualified namespace remains usable after a partial inventory response. The documented response can contain anonymous positional contexts. If their contents are silently reordered under identical metadata and carry no independent identity tags, the wire format cannot prove the swap.
+
+The context exposes mark, oracle, previous-day reference, hourly funding, reported day notional volume, base-unit open interest and relative mark movement. Fields have independent quality and value. Valid mark or oracle prices are indicative public references. Prices retain provider quote per base, volume retains provider notional quote, and funding stays a fraction per official hourly interval. Explicit denomination claims outside the supported schema are rejected. Context freshness follows local receipt because the scoped response provides no qualified event timestamp.
+
+The selected book uses public `l2Book` with the canonical coin. Identity, depth, positive exact-decimal prices and sizes, ordering and a bounded provider event timestamp are checked before publication. Valid one-sided evidence can carry its observed side. Midpoint, spread and basis-point spread require both sides and use the bounded Decimal context. Book evidence expires at the earlier of ten seconds after provider event time or generation expiry. The midpoint is indicative. The request creates no subscriptions or operational feed. [Public financial normalizers](../backend/app/market_data/public_perp_financials.py)
+
+A scoped collateral index is unresolved by default. Where an already-retained current authoritative catalog independently resolves the same market's index and margin evidence, the registry can show that `MarketFinancialObservation` with its own expiry. Documented Core reference and settlement units retain native allowlist and collateral qualification. HIP-3 tier denominations stay conservative. No new spot or complete-catalog acquisition occurs. Public taxonomy, deposit status and open-interest caps remain outside the runtime qualification path. The bounded provider checks and optional endpoint outcomes are recorded separately. [Financial metadata](../backend/app/market_data/market_risk_metadata.py) · [Risk source rules](../backend/app/risk/market_risk_engine.py)
+
+## Invalidation and ownership
+
+Both observation contracts share the lifespan owner, coalescing, three active acquisitions, 24 cache entries, 24 starts per minute, six-second acquisition deadline, 15-second cache, five-second explicit refresh cooldown and 30-second context lifetime. Shared provider weights are 20 for context and 2 for book under the process ceiling of 900 weight per rolling minute by default. Scope and book keys include immutable generation and instrument evidence. Contradictory context metadata retires the affected scope and conflicting older authoritative evidence. Ordinary provider and field failures remain independent of discovery. Generation and recovery restrictions are checked before acquisition and again before publication. A disconnected request releases its waiter. Shutdown retires provider waits and drains the existing owner. [Shared provider coordinator](../backend/app/market_data/provider_budget.py) · [Lifespan](../backend/app/main.py)
+
+The three observational advisory agents continue to use their current authoritative catalog, financial and source bindings. Scoped observations are suitable for Explorer information. Extending advisory admission would require its own evidence binding and acceptance. Phase 20.4 can expand explicit PAPER profiles using these prerequisites. Phase 20.5 owns research presets and future taxonomy integration. Recovery continues to support historical receipt inspection independently of current market access. [Recovery acceptance](PHASE19_ACCEPTANCE.md)

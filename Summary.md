@@ -1,6 +1,8 @@
 # HyperAMM — Project Summary
 
-Phase 20.0 and 20.1 add read-only namespace inventory and on-demand Core and HIP-3 metadata pages. Market Explorer distinguishes page coverage from full inventory and namespace coverage. Generalized PAPER, public summaries and advisory evidence continue to bind to the authoritative research catalog. [Architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
+Phase 20.0 and 20.1 add read-only namespace inventory and on-demand Core and HIP-3 metadata pages. Market Explorer distinguishes page coverage from full inventory and namespace coverage. Legacy summaries, Generalized PAPER and advisory evidence bind to the authoritative research catalog. [Architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
+
+Phase 20.2 and 20.3 add generation-bound capability decisions and selected public context and book evidence in the existing Explorer. PAPER, operational and signed venue decisions have independent evidence requirements. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
 
 Phase 19.4 merged in PR #114. It adds coordinated local backup, verified staged restore and same-schema upgrade rehearsal. Settings reports each storage domain and the last validated backup. Phase 19.5 merged in PR #115 and exercises the full local recovery workflow, including read-only review and venue quarantine. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Operator runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 

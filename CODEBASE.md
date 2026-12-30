@@ -2,6 +2,8 @@
 
 Phase 20.0 and 20.1 reuse `MarketUniverseDiscovery` for both authoritative research catalogs and read-only namespace browsing. `market_universe_scopes.py` defines versioned page and generation evidence. The existing API router exposes `GET /market-universe/namespaces`, `/market-universe/markets` and `/market-universe/metadata` under `/api/v1`. Market Explorer binds continuation requests to retained snapshots. The lifespan owns transport, budget and shutdown for both discovery paths. [Phase 20 architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md)
 
+Phase 20.2 and 20.3 derive current capability decisions in `market_capabilities.py`. The same `MarketSummaryObservations` owner supports authoritative-catalog summaries and separately versioned scoped contexts and books. The existing Explorer Details panel uses the scoped POST for the selected market. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
+
 Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /api/v1/recovery/status`. Backup holds the original directory leases in research, venue, historical order. Immutable readers share the existing schema, event-chain and historical-vault validators. Phase 19.5 checks overlapping roots before opening active stores. Read-only review can reopen staged evidence after an original volume is lost. The health API reports review mode independently of the storage scan, and the terminal uses it to present restored evidence and emergency Kill. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md)
 
 ## Phase 19.1 implementation map

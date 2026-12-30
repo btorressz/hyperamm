@@ -49,7 +49,7 @@
 | 19.4 | MERGED PR #114 | Coordinated offline backup, strict readback, staged restore, read-only recovery mode, and same-schema upgrade and rollback review. Promotion remains manual offline review. [Runbook](PHASE19_RECOVERY_RUNBOOK.md) · [Acceptance](PHASE19_4_ACCEPTANCE.md) |
 | 19.5 | MERGED PR #115 | Independent Linux fault and restart checks, combined three-store lifecycle, parity and read-only review. [Phase 19 disposition](PHASE19_ACCEPTANCE.md) |
 | 20.0 and 20.1 | DRAFT REVIEW | Official namespace inventory, bounded generations and server pagination, lazy metadata qualification and scoped Market Explorer browsing. [Architecture](PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](PHASE20_0_1_ACCEPTANCE.md) |
-| 20.2 and 20.3 | PLANNED | Capability qualification and expanded observations can build on scoped identities, metadata provenance and explicit freshness. |
+| 20.2 and 20.3 | IN REVIEW | Derived scoped capability evidence and bounded selected context and book observations. [Architecture](PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md) · [Acceptance](PHASE20_2_3_ACCEPTANCE.md) |
 
 ## Phase 6 extension points
 
