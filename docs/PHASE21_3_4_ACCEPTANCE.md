@@ -217,6 +217,24 @@ PYTHONPATH=.:tests python tests/phase212_official_portfolio.py --stress
 
 The restart-and-restore test passed in a disposable process and through a verified staged backup. It checks altered arm identity, scenario, collateral rate, ledger funding, margin context, agent material and comparison data, together with the original response and journal bytes after process replacement. Recovery-disabled comparison returned verifiable evidence without a job receipt. Both local and Redis-backed tests confirmed one admission with no nested execution. Cancellation kept the worker occupied until the stressed arm finished.
 
+### Frontend regression
+
+The final frontend behavior revision `8cb7befd67ea7cfcb2fc184858f2092718263ca4` passed TypeScript and the production build. All 982 unit tests passed in 29.63 s with zero failures, cancellations or skips, and the existing Zustand storage notice. Vite took 11.25 s and emitted 15 dependency directive notices and one chunk-size notice. An initial sandbox run reported five loopback `listen EPERM` failures. The final run used approved loopback access.
+
+### Browser verification
+
+Chromium 156.0.8078.79 and Playwright 1.62.0 exercised the existing and new research workflows. Axe-core 4.10.3 found zero violations in the reported scans. Completed runs recorded zero page errors. The native harness performed 60 actual engine calls and reproduced the six legacy scenarios, navigation and authority checks. The stress harness verified explicit submission, a common prefix, correct handling of equivalent Decimal inputs, quote rejection alongside favorable discovery advice, agent availability, and receipt inspection without another research submission. [Desktop stress evidence](acceptance/phase2134/generalized-stress-1440.png) · [Mobile stress evidence](acceptance/phase2134/generalized-stress-390.png)
+
+| Workflow | Checks | Viewports | Axe scans |
+| --- | ---: | ---: | ---: |
+| Native portfolio | 22 | 5 | 0 |
+| Scoped PAPER | 15 | 11 | 7 |
+| Generalized portfolio | 3 | 2 | 2 |
+| Recovery | 11 | 5 | 1 |
+| Generalized stress and agent evidence | 4 | 2 | 2 |
+
+Initial browser attempts encountered Vite navigation or short startup and action deadlines under concurrent load. The native retry used isolated Vite state and the existing 360-second response deadline. Scoped and generalized retries used isolated Vite caches, 600-second fixture generation lifetimes, 60-second action waits and 20-second expectations. The stress harness captured the existing HTTP response before navigation and scoped its SHADOW assertion to the expanded evidence. Production timing was unaffected.
+
 ### Phase 21.5 handoff
 
 The preview and comparison contracts provide canonical per-market configuration, allocations, every retained leg execution and both AMM choices, financial and risk projections, agent evidence and source provenance. The existing Research History result returns exportable comparison evidence in JSON. Venue margin and liquidation support still depends on the captured research model. Scoped inputs lack qualified standalone funding and quote adviser cohorts, and predictive SHADOW model probabilities are unavailable in this workflow. The next milestone owns the institutional terminal presentation.
