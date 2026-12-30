@@ -41,7 +41,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     await expect(form.get_by_role("group", name="DEX downtime targets").get_by_role("checkbox", name="xyz")).to_be_visible()
     await form.get_by_role("combobox", name="Shock type").select_option("ORACLE_DEGRADATION")
     await form.get_by_role("checkbox", name="xyz:GOLD", exact=True).check()
-    await form.get_by_label("Signed price fraction for xyz:GOLD").fill("0.1")
+    await form.get_by_label("Signed price fraction for xyz:GOLD").fill("000.1000")
     await form.get_by_label("Unchanged frames before onset").fill("2")
     await form.get_by_label("Shock duration in frames").fill("5")
     assert report["writes"] == [PORTFOLIO + "/preview"]
@@ -56,8 +56,9 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     assert request["portfolio"] == {"config": preview["config"], "expected": preview["binding"],
                                     "evaluated_at": preview["evaluated_at"]}
     assert request["scenario"]["instrument_shocks"] == [
-        {"market_key": "HYPERLIQUID:MAINNET:HIP3_PERP:xyz:GOLD", "magnitude": "0.1"},
+        {"market_key": "HYPERLIQUID:MAINNET:HIP3_PERP:xyz:GOLD", "magnitude": "000.1000"},
     ]
+    assert body["scenario"]["instrument_shocks"][0]["magnitude"] == "0.1"
     assert body["pre_stress_frames"] == 2
     assert body["stressed"]["datasets"][1] != body["baseline"]["datasets"][1]
     assert body["agents"]["advisers"][1]["market_eligibility"]["status"] == "READY"

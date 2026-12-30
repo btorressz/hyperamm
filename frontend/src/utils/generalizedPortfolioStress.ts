@@ -11,7 +11,8 @@ import { verify } from './researchJobs';
 const digest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const decimal = (value: string | null) => typeof value === 'string' && value.length <= 160 && exactDecimal(value) !== '—';
 const same = (left: unknown, right: unknown) => canonicalResearchJson(left) === canonicalResearchJson(right);
-const normal = (x: string | null | undefined) => x == null ? null : exactDecimal(x).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
+const normal = (x: string | null | undefined) => x == null ? null : exactDecimal(x)
+  .replace(/^(-?)0+(?=\d)/, '$1').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
 
 function scenarioInput(value: GeneralizedPortfolioStressScenario) {
   return {
