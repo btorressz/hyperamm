@@ -149,6 +149,74 @@ sha256sum phase2134-a.json
 
 The two-arm fixture uses Core BTC, Core ETH and HIP-3 `xyz:BTC`, both AMMs, a 20-frame shared clock, 4-, 6- and 8-second funding intervals and isolated USDC and ETH partitions. It records positive and negative modeled rate changes, explicit ETH reporting devaluation, authorization witnesses, agent evidence and durable readback. Forked configuration or evidence submissions fail closed. [Fixture](../backend/tests/phase2134_portfolio_compatibility.py)
 
+### Reproduced financial evidence
+
+Both independent Phase 21.3 and 21.4 captures are 856,451 bytes with SHA-256 `8e583eb3c07d08595f8be832b368cc172df982e085a2a5888f06a4016a501611`. The result fingerprint is `e1cbd03def7ebff67f75e0da679b9edafaa1839decf6ad8f69724172d1632513`. The 870,109-byte journal body verifies at `187fa4a2e76880787633a5d282e77b41beb6d339433c5231930eb14cf4ca776c`.
+
+| Fixed-input metric in reporting USDC unless noted | Baseline | Stressed |
+| --- | ---: | ---: |
+| Ending equity | 149,994.3702093027 | 140,001.9715612742 |
+| Net P&L at closing valuation | −5.6297906973 | +1.9715612742 |
+| Realized trading P&L | 0 | 0 |
+| Unrealized trading P&L | −8.403927 | −8.403927 |
+| Event-time funding received | 2.8943124588 | 10.4956644303 |
+| Event-time funding paid | 0 | 0 |
+| Event-time maker fees | 0.1201761561 | 0.1201761561 |
+| Event-time taker fees | 0 | 0 |
+| Gross exposure | 1,210.165488 | 1,210.165488 |
+| Arithmetic signed notional | −1,210.165488 | −1,210.165488 |
+| Closing collateral valuation effect | 0 | −10,000 |
+| Orders / fills | 165 / 1 | 165 / 1 |
+
+The stress altered funding and the reporting rate while the modeled fills stayed equal. The stressed result retains 14 active-frame collateral valuation observations. The final implementation canonicalizes exact comparison decimals independently of trailing zeroes. A pre-fix journal readback rejected mathematically equal totals with different scales; the repaired candidate reproduces the same canonical receipt bytes independently.
+
+| Compatibility check | Reproduced SHA-256 or embedded digest |
+| --- | --- |
+| Standard Generalized PAPER | `83cfb57fec42efdc9f64114b7891881752da53a904300e7ad4439859445fcf55` |
+| Asset-aware Generalized PAPER | `257c8d7ec9d510544b2d45302e3be10467f486eb4a1d53a4d63e9d06d8bf1ec9` |
+| Native BTC/ETH/SOL and portfolio | `13e56e2bccfb7290a5d919d6d45666c37fa1923bbb63a733af28cb828033f36f` |
+| Native combined evidence | `22eed4a5c0d67fa94b0e8780e9cbfd3af50276cab4e2b5e2a22e581b449a34ad` |
+| Historical Replay | `0fac107b545a32b4c05bb32aeb13c29759f04e8d8d32c547e8cbed8b9a2a6e10` |
+| Phase 20 scoped PAPER | `b3ab2e1a72d72ef4fedb6f397a7976b8e6923e72af6b70800e3504fc33cd4fc6` |
+| Phase 21.0 and 21.1 foundation | `d23101d2419b8edfc66b0fea0f71dca7ccaab4b7f6c387e9bd5170f74cc2b968` |
+| Original Phase 21.2 from PR #122 | `da745327417134f92b15d2e3c3b0812e805c9f60d7f5765148f29458b8dcc2c0` |
+| Hardened Phase 21.2 with original financial comparison | `ebc7700082c375897d2bfd16c59d12e2b6f2517efcb08dd52e59426105ff48e3` |
+
+The final candidate reopened a journal written by the original PR #122 checkout, preserving original result `94f0e3175bf8f759cf694f0e2d66cf6a576e1b5eaa906d5a9e4f3607af5bcde3` and canonical receipt body `c76fee74d18c10d2295026ce526f3709355c024175170105970b5833b0b11215`. The hardened receipt compatibility probe independently compared the original and witnessed financial contents.
+
+### Public Info verification
+
+The bounded Mainnet probe ran from `2026-12-30T07:46:39.913175Z` to `07:47:02.978298Z`. It made one public `perpDexs` and two public `meta` reads for 60 weight, all before scenario execution. It used one research job for 20 frames per arm at two-second spacing, with 20,000 hypothetical PAPER quote allocated from each independent 25,000-unit partition. Core ETH used Constant Product, a 2,500 anchor, and a four-second funding interval. `xyz:AAOI` used Concentrated Liquidity, a 30 anchor, and a six-second interval. Funding started at +0.0003 in both legs. From frame index 6, ETH received a +0.0009 rate shock and `xyz:AAOI` received −0.0009.
+
+| Instrument | Metadata observed UTC | Namespace generation | Metadata SHA-256 |
+| --- | --- | --- | --- |
+| Core ETH | `07:46:40.812200Z` | `f638f7aa3fc04119b5dd97d1039204e4` | `72548f6df536bcccf6308f4bb1becafa79e1b7285a85534aeb37cd04262f8cc1` |
+| `xyz:AAOI` | `07:46:41.771759Z` | `542565a12ab6425491247fa39c221d11` | `40b04fb6f86e5b28a40fe31e4ff9aa414edef898be977a736dbc4b05439a4743` |
+
+| Modeled outcome | Baseline | Stressed |
+| --- | ---: | ---: |
+| Ending equity | 49,981.991553870999999999 | 49,982.462946713999999999 |
+| Net P&L | −18.008446129000000001 | −17.537053286000000001 |
+| Fees | 0.344826454 | 0.344234608 |
+| Signed funding | −0.107529675 | +0.246011322 |
+| Gross exposure | 164.27921 | 158.47801 |
+| Orders / fills | 125 / 40 | 125 / 40 |
+| Aggregate research risk | REDUCE | WARN |
+
+Finances are expressed in the declared hypothetical quote unit. Both legs carried the full supervisory witness and discovery adviser evidence. Standalone Funding/Basis and Quote Economics and predictive SHADOW probabilities were unavailable or unsupported. Qualified margin and liquidation headroom were unavailable for both legs. Offline readback verified result `e5356da90e298f45a58b8ee832c02bb6ca638ec761ac71cca146c502d997d58f` and journal body `4a67e92b0e0b53eb7a7169c5a97904b5184d2511b16ebcd9493c25e414c24038`. [Bounded probe](../backend/tests/phase212_official_portfolio.py)
+
+### Resource and recovery acceptance
+
+The maximum combined frame probe ran 4 markets for 60 modeled frames per arm, with one admitted comparison and no further provider calls. It retained 1,016 orders, 4 fills and complete authorization and ledger evidence. The response was 2,310,013 bytes and the receipt was 2,324,047 bytes. The process peaked at 221,252 KiB RSS. Preview took 1.869 s, execution and durable commit took 76.858 s, and independent journal result verification took 9.146 s under concurrent regression work. A focused overflow case rejected a valid preview that required 486 combined leg frames. A separate cap fixture returned HTTP 413 and committed no truncated result. [Resource probe](../backend/tests/phase212_portfolio_resources.py)
+
+```sh
+# From backend/
+PYTHONPATH=.:tests python tests/phase212_portfolio_resources.py 4 --frames 60 --stress
+PYTHONPATH=.:tests python tests/phase212_official_portfolio.py --stress
+```
+
+The restart-and-restore test passed in a disposable process and through a verified staged backup. It checks altered arm identity, scenario, collateral rate, ledger funding, margin context, agent material and comparison data, together with the original response and journal bytes after process replacement. Recovery-disabled comparison returned verifiable evidence without a job receipt. Both local and Redis-backed tests confirmed one admission with no nested execution. Cancellation kept the worker occupied until the stressed arm finished.
+
 ### Phase 21.5 handoff
 
 The preview and comparison contracts provide canonical per-market configuration, allocations, every retained leg execution and both AMM choices, financial and risk projections, agent evidence and source provenance. The existing Research History result returns exportable comparison evidence in JSON. Venue margin and liquidation support still depends on the captured research model. Scoped inputs lack qualified standalone funding and quote adviser cohorts, and predictive SHADOW model probabilities are unavailable in this workflow. The next milestone owns the institutional terminal presentation.
