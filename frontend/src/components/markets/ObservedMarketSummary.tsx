@@ -1,4 +1,5 @@
-import { useMarketSummaries } from '../../hooks/useMarketSummaries';
+import { useMarketSummaries, type useScopedMarketObservation } from '../../hooks/useMarketSummaries';
+import type { MarketCapability } from '../../types/marketUniverse';
 import { observedNumber, type MarketSummaryScope } from '../../utils/marketSummaries';
 
 export function ObservedMarketSummary({ scope, active }: {
@@ -19,4 +20,78 @@ export function ObservedMarketSummary({ scope, active }: {
     </dl> : <p className="muted">{observations.isFetching ? 'Updating…' :
       row && (row.status === 'STALE' || row.status === 'CURRENT') ? 'Stale' : 'Unavailable'}</p>}
   </div>;
+}
+
+const capLabels: Record<MarketCapability, string> = {
+  DISCOVERED: 'Discovered', OBSERVED: 'Observed', PAPER_ELIGIBLE: 'PAPER admission',
+  OPERATIONAL_ELIGIBLE: 'Operational authority', VENUE_ACCEPTED: 'Signed venue acceptance',
+};
+const contextLabels = {
+  mark_price: 'Mark price', oracle_price: 'Oracle price', previous_day_price: 'Previous-day reference',
+  funding_rate: 'Funding / hour', day_notional_volume: '24h notional volume', open_interest_base: 'Open interest · base',
+  mark_change_vs_previous_day_percent: 'vs. previous-day reference',
+} as const;
+const bookLabels = {
+  best_bid: 'Top bid', best_ask: 'Top ask', bid_size: 'Bid size · base', ask_size: 'Ask size · base',
+  midpoint: 'Indicative midpoint', spread: 'Spread', spread_bps: 'Spread · bps',
+} as const;
+const text = (code: string) => code.replaceAll('_', ' ').toLowerCase();
+const qualityLabel = (code: string) => ({ ERROR: 'Provider error' }[code] ?? `${code[0]}${text(code).slice(1)}`);
+function receipt(at: string) {
+  return <time dateTime={at} title={at}>{Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 1000))}s ago</time>;
+}
+
+export function ScopedObservedMarketSummary({ observation }: { observation: ReturnType<typeof useScopedMarketObservation> }) {
+  const { result, current, error, isFetching } = observation;
+  if (!result) return <p role="status">{isFetching ? 'Loading public market evidence…' : error ?? 'Public market evidence unavailable.'}</p>;
+  const { capability, context, book } = result;
+  const { readiness, decisions } = capability;
+  const contextCurrent = current(context?.valid_until);
+  const bookCurrent = current(book?.valid_until);
+  const financialStale = capability.financial_valid_until !== null && !current(capability.financial_valid_until);
+  const field = (value: string | null, status: string, fresh: boolean, unit?: '%' | 'compact') =>
+    status === 'CURRENT' ? fresh ? observedNumber(value, unit) : 'Stale' : qualityLabel(status);
+  return <>
+    <h4>Market capabilities</h4>
+    <dl className="researchDetails">
+      {(Object.keys(capLabels) as MarketCapability[]).map(key => {
+        const decision = decisions[key];
+        const expired = decision.valid_until !== null && !current(decision.valid_until);
+        return <div key={key}><dt>{capLabels[key]}</dt><dd>{expired ? 'Stale' : <>
+          {key === 'PAPER_ELIGIBLE' && readiness.scenario === 'REQUIRED' ? 'Candidate · ' : ''}
+          {qualityLabel(decision.status)} · {text(decision.reason)}
+        </>}</dd></div>;
+      })}
+      <div><dt>Metadata qualification</dt><dd>{current(capability.valid_until) ? qualityLabel(readiness.metadata) : 'Stale'}</dd></div>
+      <div><dt>Precision</dt><dd>{qualityLabel(readiness.precision)}</dd></div>
+      <div><dt>Collateral identity</dt><dd>{financialStale ? 'Stale' : qualityLabel(readiness.collateral)}{readiness.collateral_token_index !== null &&
+        ` · provider token index ${readiness.collateral_token_index}`}</dd></div>
+      <div><dt>Margin policy</dt><dd>{financialStale ? 'Stale' : qualityLabel(readiness.margin)}</dd></div>
+      <div><dt>Reference units</dt><dd>{readiness.reference_units === 'DOCUMENTED_CORE_UNITS' && !financialStale ?
+        'Documented Core units' : 'Provider denominations only'}</dd></div>
+      <div><dt>Constant Product</dt><dd>{qualityLabel(readiness.curves.CONSTANT_PRODUCT)}</dd></div>
+      <div><dt>Concentrated Liquidity</dt><dd>{qualityLabel(readiness.curves.CONCENTRATED)}</dd></div>
+      <div><dt>Operating mode</dt><dd>{readiness.operating_mode.replace('_', ' / ')} · {text(readiness.execution_authorization)}</dd></div>
+    </dl>
+    <h4>Public market observations</h4>
+    <dl className="researchDetails">
+      {(Object.keys(contextLabels) as (keyof typeof contextLabels)[]).map(key => <div key={key}>
+        <dt>{contextLabels[key]}</dt><dd title={contextCurrent ? context?.[key] ?? undefined : undefined}>{context ?
+          field(context[key], context.field_quality[key], contextCurrent, key === 'funding_rate' ? '%' :
+            key === 'day_notional_volume' ? 'compact' : undefined) : 'Unavailable'}{
+          key === 'mark_change_vs_previous_day_percent' && contextCurrent && context?.[key] != null ? '%' : ''}</dd>
+      </div>)}
+      <div><dt>Context source</dt><dd>Hyperliquid Info · metaAndAssetCtxs{context?.observed_at && <> · {receipt(context.observed_at)}</>}</dd></div>
+      <div><dt>Price units</dt><dd>Provider quote per base</dd></div>
+      <div><dt>Volume units</dt><dd>Provider notional quote</dd></div>
+      {(Object.keys(bookLabels) as (keyof typeof bookLabels)[]).map(key => <div key={key}>
+        <dt>{bookLabels[key]}</dt><dd title={bookCurrent ? book?.[key] ?? undefined : undefined}>{book ?
+          field(book[key], book.field_status[key], bookCurrent) : 'Unavailable'}</dd>
+      </div>)}
+      <div><dt>Book source</dt><dd>Hyperliquid Info · l2Book{book?.observed_at && <> · {receipt(book.observed_at)}</>}</dd></div>
+      <div><dt>Book event time</dt><dd>{book?.provider_event_at ?
+        <time dateTime={book.provider_event_at}>{book.provider_event_at}</time> : 'Unavailable'}</dd></div>
+    </dl>
+    <p className="muted">Top-of-book prices and midpoint are indicative. Context and book observations use separate clocks.</p>
+  </>;
 }

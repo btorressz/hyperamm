@@ -181,7 +181,9 @@ function checkedScopedPage(value: unknown, expected: PageScope): ScopedMarketPag
     if (value.status === 'AVAILABLE' || value.records.length > 0 || value.next_cursor !== null) malformed();
   } else {
     if (!object(generation) || generation.schema_version !== scopedVersion || generation.network !== value.network ||
-        !generationId(generation.generation_id) || typeof generation.inventory_complete !== 'boolean' ||
+        !generationId(generation.generation_id) ||
+        (generation.source_fingerprint === null ? value.records.length > 0 : !digest(generation.source_fingerprint)) ||
+        typeof generation.inventory_complete !== 'boolean' ||
         typeof generation.records_complete !== 'boolean' ||
         (generation.records_complete !== (value.total_count !== null)) ||
         (generation.inventory_generation_id !== null && !generationId(generation.inventory_generation_id)) ||

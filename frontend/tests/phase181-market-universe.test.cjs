@@ -6,6 +6,8 @@ const { api } = load('api/client.js');
 const { checkedMarketUniverse, checkedMarketNamespacePage, checkedScopedMarketPage, marketUniverseKey,
   marketCatalogDeadline, marketResearchAvailability, matchesMarketResearchHandoff } = load('utils/marketUniverse.js');
 const { researchMarketIds } = load('utils/researchMarkets.js');
+const { checkedScopedObservations } = load('utils/marketSummaries.js');
+const { researchFingerprint } = load('utils/researchFingerprint.js');
 
 const contract_version = 'phase180b-v2';
 const observed_at = '2026-11-18T20:00:00.000001Z';
@@ -175,7 +177,7 @@ const scopedFields = {
 };
 const generationFields = {
   schema_version: scopedVersion, network: 'MAINNET', inventory_generation_id: inventoryGenerationId,
-  inventory_complete: false, created_at: observed_at, expires_at: evaluated_at,
+  inventory_complete: false, created_at: observed_at, expires_at: evaluated_at, source_fingerprint: digest,
 };
 
 function scopedMarkets() {
@@ -237,4 +239,80 @@ test('Phase 20 client issues an abortable, generation-bound discovery GET', asyn
     expected_generation_id: marketGenerationId,
   });
   assert.deepEqual(init, { method: 'GET', cache: 'no-store', signal });
+});
+
+test('Scoped observations bind to the selected market generation with independent mark and funding quality', async t => {
+  const { generation, records: [record] } = scopedMarkets();
+  const { metadata } = record;
+  const selection = { generation, metadata, metadataFingerprint: digest };
+  const clock = '2026-11-18T20:00:03.000001Z';
+  const expiry = '2026-11-18T20:00:30.000001Z';
+  const version = 'phase2023-v1';
+  const binding = { identity: metadata.identity, universe_index: metadata.universe_index, metadata_fingerprint: digest };
+  const flags = { ...readOnly, execution_eligible: false };
+  const context = {
+    ...binding, ...flags, status: 'CURRENT', error: null, source: 'HYPERLIQUID_INFO_META_AND_ASSET_CTXS',
+    mark_price: '1.25', oracle_price: null, previous_day_price: null, funding_rate: null, funding_interval_seconds: 3600,
+    day_notional_volume: null, open_interest_base: null, mark_change_vs_previous_day_percent: null,
+    price_unit: 'PROVIDER_QUOTE_PER_BASE', notional_unit: 'PROVIDER_NOTIONAL_QUOTE', open_interest_unit: 'BASE',
+    funding_unit: 'RATE_PER_INTERVAL', observation_clock: 'LOCAL_RECEIPT', provider_event_at: null,
+    observed_at, valid_until: expiry, limitations: ['funding:INVALID'],
+    field_quality: {
+      mark_price: 'CURRENT', oracle_price: 'UNAVAILABLE', previous_day_price: 'UNAVAILABLE', funding_rate: 'INVALID',
+      funding_interval_seconds: 'INVALID', day_notional_volume: 'UNAVAILABLE', open_interest_base: 'UNAVAILABLE',
+      mark_change_vs_previous_day_percent: 'UNAVAILABLE',
+    },
+  };
+  const generationBinding = { generation_id: generation.generation_id, source_fingerprint: generation.source_fingerprint };
+  const observation_fingerprint = await researchFingerprint({ ...context, ...generationBinding, version });
+  const decision = (status, reason) => ({ status, reason, evaluated_at: clock, valid_until: expiry });
+  const wire = {
+    schema_version: version, network: 'MAINNET', evaluated_at: clock, ...flags,
+    results: [{
+      capability: {
+        ...binding, ...generationBinding, schema_version: version, source_coin: metadata.source_coin,
+        metadata_observed_at: observed_at, evaluated_at: clock, valid_until: generation.expires_at,
+        financial_valid_until: null, limitations: [],
+        readiness: {
+          metadata: 'QUALIFIED', listing: 'LISTED', trading_state: 'UNKNOWN', price: 'CURRENT', funding: 'INVALID',
+          precision: 'SUPPORTED', reference_units: 'PROVIDER_DENOMINATION_ONLY', collateral: 'UNRESOLVED',
+          collateral_token_index: 1, margin: 'SOURCE_OBSERVED', scenario: 'REQUIRED', paper_admission: 'NOT_EVALUATED',
+          operating_mode: 'DEMO_PAPER', execution_authorization: 'RESTRICTED',
+          curves: { CONSTANT_PRODUCT: 'SCENARIO_REQUIRED', CONCENTRATED: 'SCENARIO_REQUIRED' },
+        },
+        decisions: {
+          DISCOVERED: decision('AVAILABLE', 'QUALIFIED_RECORD'), OBSERVED: decision('AVAILABLE', 'CURRENT_PUBLIC_EVIDENCE'),
+          PAPER_ELIGIBLE: decision('UNAVAILABLE', 'AUTHORITATIVE_CATALOG_REQUIRED'),
+          OPERATIONAL_ELIGIBLE: decision('RESTRICTED', 'RESEARCH_SCOPE_ONLY'),
+          VENUE_ACCEPTED: decision('RESTRICTED', 'SIGNED_VENUE_EVIDENCE_REQUIRED'),
+        },
+      },
+      context: { ...context, observation_fingerprint }, book: null,
+    }],
+  };
+  assert.deepEqual(await checkedScopedObservations(wire, selection), wire);
+  for (const mutation of [
+    row => { row.capability.generation_id = inventoryGenerationId; },
+    row => { row.capability.source_fingerprint = 'c'.repeat(64); },
+    row => { row.context.identity.network = 'TESTNET'; },
+    row => { row.context.funding_rate = '0'; },
+    row => { row.context.mark_price = '2.5'; },
+    row => { row.capability.decisions.VENUE_ACCEPTED.status = 'ELIGIBLE'; },
+  ]) {
+    const changed = structuredClone(wire);
+    mutation(changed.results[0]);
+    await assert.rejects(checkedScopedObservations(changed, selection), /Invalid (market observations|or unsupported market universe response)/);
+  }
+  const signal = new AbortController().signal;
+  const mock = t.mock.method(globalThis, 'fetch', () => new Response(JSON.stringify(wire)));
+  assert.deepEqual(await api.scopedObservations(selection, true, signal), wire);
+  const [route, init] = mock.mock.calls[0].arguments;
+  assert.equal(route, '/api/v1/market-universe/scoped-observations');
+  assert.equal(init.method, 'POST');
+  assert.equal(init.signal, signal);
+  assert.equal(init.cache, 'no-store');
+  assert.deepEqual(JSON.parse(init.body), { network: 'MAINNET', include_book: true, refresh: true,
+    selections: [{ dex: 'xyz', instrument_name: 'BTC', generation_id: marketGenerationId, metadata_fingerprint: digest }] });
+  mock.mock.mockImplementation(() => new Response(null, { status: 409 }));
+  assert.equal(await api.scopedObservations(selection, true, signal), null);
 });

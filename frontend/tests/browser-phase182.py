@@ -65,6 +65,9 @@ def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False):
         return [{"coin": coin, "time": at - 200, "fundingRate": "-0.0002"}]
 
     def summary_provider(method, dex, deadline):
+        if scoped_explorer and method == "l2Book":
+            return {"coin": dex, "time": _epoch_ms(utcnow()),
+                    "levels": [[{"px": "65012", "sz": "1.25"}], [{"px": "65013", "sz": "2.5"}]]}
         assert method == "metaAndAssetCtxs"
         metadata = provider("meta", dex, deadline)
         if dex == "missing":

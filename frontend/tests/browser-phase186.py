@@ -96,7 +96,7 @@ async def run(args, profile, report, extension=None, extra_writes=()):
         if getattr(args, "audit4_hd", False) or getattr(args, "scoped_only", False):
             await extension(page, report, choose_mode, capture, passed)
             assert not report["page_errors"], report["page_errors"]
-            assert all(url.endswith("/market-universe/market-summaries") for url in writes), writes
+            assert all(url.endswith(("/market-universe/market-summaries", *extra_writes)) for url in writes), writes
             assert not any(row["violations"] for row in report["axe"]), report["axe"]
             await context.close()
             return

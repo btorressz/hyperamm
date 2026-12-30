@@ -1,5 +1,5 @@
 import type { RecoveryReport } from "../components/settings/RecoveryStatus";
-import { checkedMarketSummaries, marketSummariesByteLimit, type MarketSummaryScope } from '../utils/marketSummaries';
+import { checkedMarketSummaries, checkedScopedObservations, marketSummariesByteLimit, type MarketSummaryScope } from '../utils/marketSummaries';
 import type {PortfolioDraft,Preview,TerminalRequest,TerminalResult} from '../types/portfolioResearch';
 import type {
   MarketResearchComparisonRequest, MarketResearchComparisonResult,
@@ -24,7 +24,7 @@ import type { ScenarioHistoricalRequest, ScenarioHistoricalResponse } from '../t
 import { checkedComparisonResponse } from '../utils/scenarioReplayComparison';
 import type { AdvisoryPaperBinding, AdvisoryRequest, AdvisorySelection } from '../types/advisory';
 import { advisoryByteLimit, advisoryFingerprint, checkedAdvisoryResponse } from '../utils/advisory';
-import type { DiscoveryPageRequest, MarketUniverseResponse, ScopedMarketPageRequest } from '../types/marketUniverse';
+import type { DiscoveryPageRequest, MarketUniverseResponse, ScopedMarketPageRequest, ScopedObservationSelection } from '../types/marketUniverse';
 import {
   checkedMarketNamespacePage, checkedMarketUniverse, checkedScopedMarketPage, marketUniverseByteLimit,
   marketUniverseHttpStatus, scopedMarketPageByteLimit,
@@ -235,6 +235,25 @@ export const api = {
       throw new Error('Market observation request failed.');
     }
     return checkedMarketSummaries(await readHistoricalJson(response, marketSummariesByteLimit), scope);
+  },
+  scopedObservations: async (selection: ScopedObservationSelection, refresh: boolean, signal?: AbortSignal) => {
+    const { generation, metadata, metadataFingerprint } = selection;
+    const response = await fetch(API + '/market-universe/scoped-observations', {
+      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        network: metadata.identity.network, include_book: true, refresh,
+        selections: [{
+          dex: metadata.identity.dex, instrument_name: metadata.identity.instrument_name,
+          generation_id: generation.generation_id, metadata_fingerprint: metadataFingerprint,
+        }],
+      }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      if (response.status === 409) return null;
+      throw new Error('Public market evidence is unavailable.');
+    }
+    return checkedScopedObservations(await readHistoricalJson(response, marketSummariesByteLimit), selection);
   },
   assetPolicyPreview: async (body: AssetPolicyPreviewRequest, selection: FinancialEvidenceSelection, signal?: AbortSignal) => {
     const response = await fetch(API + '/generalized-paper/asset-policy/preview', {
