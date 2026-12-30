@@ -23,14 +23,24 @@ def _shock_strength(stress, elapsed):
     return Decimal(1)
 
 
-def _liquidity_size(size, multiplier, strength, profile, side):
+def _liquidity_size(size, multiplier, strength, precision, market, side):
     try:
-        result = quantize_size(size * (1 + (multiplier - 1) * strength), profile.sz_decimals)
+        result = quantize_size(size * (1 + (multiplier - 1) * strength), precision)
     except ValueError:
-        raise LiquidityDepthError(profile.market, side, profile.sz_decimals) from None
+        raise LiquidityDepthError(market, side, precision) from None
     if result <= 0:
-        raise LiquidityDepthError(profile.market, side, profile.sz_decimals)
+        raise LiquidityDepthError(market, side, precision)
     return result
+
+
+def _stress_book_level(level, *, mid, factor, strength, precision, market, up,
+                       spread_multiplier=None, depth_multiplier=None):
+    price = level["price"] * factor
+    if spread_multiplier is not None:
+        price = mid + (price - mid) * (1 + (spread_multiplier - 1) * strength)
+    if depth_multiplier is not None:
+        level["size"] = _liquidity_size(level["size"], depth_multiplier, strength, precision, market, "ASK" if up else "BID")
+    level["price"] = normalize_price(price, precision, up=up)
 
 
 def validate_liquidity_depth(request):
@@ -51,7 +61,7 @@ def validate_liquidity_depth(request):
                 for side, levels, multiplier in (("BID", bids, assumptions.bid_depth_multiplier),
                                                   ("ASK", asks, assumptions.ask_depth_multiplier)):
                     for size in levels:
-                        _liquidity_size(size, multiplier, strength, profile, side)
+                        _liquidity_size(size, multiplier, strength, profile.sz_decimals, profile.market, side)
 
 
 def workload(config):
@@ -168,12 +178,11 @@ def _transform_dataset(dataset, market_scenario, stress, *, concentration_market
         mid = original.market.mid_price
         for side, up in (("bids", False), ("asks", True)):
             for level in raw["market"]["book"][side]:
-                price = level["price"] * factor
-                if kind == "LIQUIDITY_SHOCK":
-                    price = mid + (price - mid) * (1 + (a.spread_multiplier - 1) * strength)
-                    multiplier = a.bid_depth_multiplier if side == "bids" else a.ask_depth_multiplier
-                    level["size"] = _liquidity_size(level["size"], multiplier, strength, p, "ASK" if up else "BID")
-                level["price"] = normalize_price(price, p.sz_decimals, up=up)
+                liquidity = kind == "LIQUIDITY_SHOCK"
+                _stress_book_level(level, mid=mid, factor=factor, strength=strength,
+                    precision=p.sz_decimals, market=p.market, up=up,
+                    spread_multiplier=a.spread_multiplier if liquidity else None,
+                    depth_multiplier=(a.ask_depth_multiplier if up else a.bid_depth_multiplier) if liquidity else None)
         bid, ask = raw["market"]["book"]["bids"][0]["price"], raw["market"]["book"]["asks"][0]["price"]
         new_mid = (bid + ask) / 2
         raw["market"].update(best_bid=bid, best_ask=ask, mid_price=new_mid)
