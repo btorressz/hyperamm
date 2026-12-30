@@ -280,6 +280,7 @@ async def observe(client, row, repeat, budget):
         return api_error(response)
     data = response.json()["results"][0]
     decision = data["capability"]["decisions"]["OBSERVED"]
+    row["capability_decisions"]["OBSERVED"] = {key: decision[key] for key in ("status", "reason")}
     status = "PASS" if decision["status"] == "AVAILABLE" else decision["status"]
     context, book = data["context"], data["book"]
     result = {"status": status, "reason": decision["reason"], "context": context, "book": book}
@@ -344,7 +345,7 @@ async def run_scenario(client, chosen, instrument, curve, risk):
     scenario_inputs = {field: preset[field] for field in (
         "economics", "scoped_scenario", "synthetic_top_depth_quote", "scenario",
     )}
-    draft.update(scenario_inputs, frames=40, asset_controls=controls, preset_version=preset["version"])
+    draft.update(scenario_inputs, frames=40, trace_max_points=0, asset_controls=controls, preset_version=preset["version"])
     risk_input = {"research_risk": risk} if risk is not None else {}
     response = await client.post(f"{PAPER}/asset-policy/preview", json=chosen | assumptions | risk_input | {
         "family": instrument.family, "controls": controls,
@@ -354,7 +355,8 @@ async def run_scenario(client, chosen, instrument, curve, risk):
         return scenario
     scenario["preparation"] = {"status": "PASS"}
     proposal = chosen | assumptions | scenario_inputs | risk_input | {
-        "frames": draft["frames"], "trace_max_points": 0, "asset_amm_policy": response.json()["policy"],
+        "frames": draft["frames"], "trace_max_points": draft["trace_max_points"],
+        "asset_amm_policy": response.json()["policy"],
     }
     response = await client.post(f"{PAPER}/eligibility", json=proposal)
     body = response.json()
@@ -367,9 +369,12 @@ async def run_scenario(client, chosen, instrument, curve, risk):
         scenario["simulation"] = api_error(response)
     else:
         data = response.json()
-        risk_status = (data.get("research_risk") or {}).get("final_snapshot_status")
+        risk_result = data.get("research_risk")
         scenario["simulation"] = {"status": "PASS", "result_fingerprint": data["result_fingerprint"],
-                                  "risk_feasibility": risk_status}
+                                  "risk_outcome": ({
+                                      "final_snapshot_status": risk_result["final_snapshot_status"],
+                                      "frame_states": dict(Counter(frame["state"] for frame in risk_result["frames"])),
+                                  } if risk_result else None)}
     return scenario
 
 
@@ -389,11 +394,11 @@ async def sample_market(client, row, instrument, args, budget, report):
                     "initial_margin_fraction": "0.2", "maintenance_margin_fraction": "0.1"}
     settings = [hypothetical if args.hypothetical_risk else None]
     if args.source_risk:
-        row["source_risk"] = {"status": "NOT_ATTEMPTED", "reason": profile["reason"]}
         if profile["status"] == "PASS" and financial:
+            row["source_risk_preparation"] = {"status": "PASS", "reason": profile["reason"]}
             settings.append(source_settings(profile, financial))
         else:
-            row["source_risk"] = {"status": "BLOCKED", "reason": profile["reason"]}
+            row["source_risk_preparation"] = {"status": "BLOCKED", "reason": profile["reason"]}
     for risk in settings:
         for curve in CURVES:
             if report["scenario_attempts"] >= args.scenario_limit or budget.stop_reason:
@@ -404,19 +409,21 @@ async def sample_market(client, row, instrument, args, budget, report):
 
 
 async def crawl(args, discovery, client, budget, report, row_output):
-    report["inventory"], inventory_entries, generation = await inventory(discovery)
-    if generation is None:
-        return
     default_names = ("CORE", "xyz") if args.network == "fixture" else ("CORE",)
     names = {"" if name == "CORE" else name for name in (args.namespace or default_names)}
     instruments = {entry.coin: entry for entry in args.instrument}
     if args.network == "fixture" and not instruments:
         instruments = {entry.coin: entry for entry in (Instrument("BTC", "CRYPTO", "100"),
                                                        Instrument("xyz:AAA", "COMMODITY", "100"))}
+    sample_status = {coin: {"status": "NOT_ATTEMPTED", "reason": "SCOPE_NOT_TRAVERSED"} for coin in instruments}
     report["selection"] = {"namespace_mode": "ALL_BOUNDED" if args.all_namespaces else "SELECTED",
                            "requested_namespaces": sorted(names) if not args.all_namespaces else None,
                            "instruments": [vars(entry) for entry in instruments.values()],
+                           "instrument_sample_status": sample_status,
                            "observation_selection": "EXACT_COINS" if instruments else "FIRST_LISTED_PROVIDER_INDEX"}
+    report["inventory"], inventory_entries, generation = await inventory(discovery)
+    if generation is None:
+        return
     if not args.all_namespaces:
         report["selection"]["missing_requested_namespaces"] = sorted(names - {e.dex for e in inventory_entries})
     scopes = report["scopes"]
@@ -443,6 +450,10 @@ async def crawl(args, discovery, client, budget, report, row_output):
             scope.update(outcome(last.error))
         else:
             scope.update(status="PASS", reason="QUALIFIED_NAMESPACE")
+        for coin in instruments:
+            if coin.rpartition(":")[0] == entry.dex:
+                sample_status[coin] = (outcome(last.error) if last.error else
+                                       {"status": "UNAVAILABLE", "reason": "MARKET_NOT_FOUND"})
         stats = Counter()
         reasons = Counter()
         selected = []
@@ -464,6 +475,8 @@ async def crawl(args, discovery, client, budget, report, row_output):
                 row_output.write(json.dumps(row, sort_keys=True) + "\n")
             if row["source_coin"] in instruments or (not instruments and row["listing"] == "LISTED"):
                 selected.append(row)
+                if row["source_coin"] in sample_status:
+                    sample_status[row["source_coin"]] = {"status": "NOT_ATTEMPTED", "reason": "SAMPLE_LIMIT"}
         if row_output is not None:
             row_output.flush()
         scope["counts"], scope["candidate_reasons"] = dict(stats), dict(reasons)
@@ -472,6 +485,8 @@ async def crawl(args, discovery, client, budget, report, row_output):
             if budget.stop_reason:
                 break
             report["samples"].append(row)
+            if row["source_coin"] in sample_status:
+                sample_status[row["source_coin"]] = {"status": "PASS", "reason": "SAMPLED"}
             await sample_market(client, row, instruments.get(row["source_coin"]), args, budget, report)
 
 
