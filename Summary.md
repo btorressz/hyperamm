@@ -1,6 +1,8 @@
 # HyperAMM — Project Summary
 
-## Phase 21.3 and 21.4 portfolio research
+## Phase 21 portfolio research
+
+Phase 21.5 adds structured institutional configuration, valuation-aware charts and retained-frame risk observations to Portfolio Research. Phase 21.6 verifies that workflow alongside the existing coordinator, per-leg ledgers, cross-asset valuations and durable receipts. [Institutional predecessor](docs/PHASE21_5_ACCEPTANCE.md) · [Independent acceptance](docs/PHASE21_ACCEPTANCE.md)
 
 Generalized Portfolio Research compares actual coordinated PAPER runs under explicit hypothetical price, liquidity, funding, availability, reference and collateral assumptions. Each arm has an independent ledger and full quote authorization witnesses. The comparison separates event-time flows from closing collateral valuation and carries per-market supervisory and informational adviser evidence. [Architecture and limits](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md#generalized-portfolio-stress)
 

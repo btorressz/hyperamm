@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased · Phase 21.3 and 21.4
+## Unreleased · Phase 21.6
+
+- Verify Phase 21 with independent accounting, cross-asset and stress oracles, a deterministic capture, bounded public Info, resource evidence and institutional Chromium workflows. [Acceptance](docs/PHASE21_ACCEPTANCE.md)
+- Harden retained-frame risk projection and client validation of imported configuration, workload boundaries and captured evidence.
+
+## Phase 21.5 · merged PR #125
+
+- Add structured institutional Portfolio Research configuration, workload estimates, native and comparable equity charts, and retained-frame risk evidence. [Predecessor acceptance](docs/PHASE21_5_ACCEPTANCE.md)
+
+## Phase 21.3 and 21.4 · merged PR #124
 
 - Add an explicit generalized portfolio stress comparison with shared worker admission, deterministic scenario inputs, full authorization witnesses and offline receipt inspection.
 - Attribute modeled fees and funding by market, DEX and partition. Reconcile native equity and distinguish event-time flows from closing reporting valuation and collateral devaluation.

@@ -7,6 +7,8 @@
 
 ## Current project status — Phase 21 portfolio research
 
+The Phase 21.6 review independently reconciles accepted PAPER ledgers, portfolio restrictions, mixed-unit valuations and stress comparisons. The report records the institutional builder, historical readback, financial compatibility, and conditional acceptance within the verified research scope. [Phase 21 acceptance](docs/PHASE21_ACCEPTANCE.md)
+
 Portfolio Research prepares up to eight qualified Core and HIP-3 perpetuals and runs the reviewed configuration on one modeled clock. Each leg uses its own AMM and allocation. The shared coordinator checks resting orders, reservations and exposure before the existing PAPER matcher receives new orders. The workspace also supports the native BTC, ETH and SOL portfolio workflows. [Portfolio and risk model](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Phase 21.2 acceptance](docs/PHASE21_2_ACCEPTANCE.md)
 
 The Phase 21.3 and 21.4 entry checkpoint strengthens offline verification of coordinated PAPER receipts. It binds original quote metadata, local risk and supervisor material to each frame, recalculates qualified margin, and checks cancellation deadlines against modeled actions. [Checkpoint and regression evidence](docs/PHASE21_3_4_ACCEPTANCE.md)

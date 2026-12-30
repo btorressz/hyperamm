@@ -1,6 +1,6 @@
 import type { GeneralizedPortfolioDraft, GeneralizedPortfolioPreview } from '../types/generalizedPortfolio';
 import type { GeneralizedPortfolioStressResult, PortfolioStressArm } from '../types/generalizedPortfolioStress';
-import { marketUniverseKey } from './marketUniverse';
+import { marketUniverseKey, marketUniverseTimestamp } from './marketUniverse';
 import { exactDecimal } from './orderView';
 import { canonicalResearchJson } from './researchFingerprint';
 
@@ -17,6 +17,7 @@ export function portfolioWorkload(draft: GeneralizedPortfolioDraft, stress = fal
   };
   const valid = Number.isInteger(frames) && frames >= 2 && frames <= 120 && rows.length >= 1 && rows.length <= 8 &&
     rows.every(leg => Number.isInteger(leg.assumptions.controls.levels_per_side) && leg.assumptions.controls.levels_per_side > 0 &&
+      leg.assumptions.controls.levels_per_side <= 50 &&
       2 * frames * leg.assumptions.controls.levels_per_side <= 1000 &&
       Number.isInteger(leg.assumptions.book_levels_per_side ?? 5) && (leg.assumptions.book_levels_per_side ?? 5) >= 1 &&
       (leg.assumptions.book_levels_per_side ?? 5) <= 5 &&
@@ -75,14 +76,14 @@ export interface PortfolioRiskObservation {
 export function portfolioRiskHistory(preview: GeneralizedPortfolioPreview, frames: unknown[]): PortfolioRiskObservation[] {
   const config=preview.config, ids=config.legs.map(x=>marketUniverseKey(x.identity));
   if (frames.length!==config.clock.frame_count || frames.length>120) throw new Error('Incomplete modeled portfolio clock.');
-  const start=Date.parse(config.clock.start_at ?? ''), interval=config.clock.interval_seconds ?? 1;
+  const start=marketUniverseTimestamp(config.clock.start_at), interval=BigInt(config.clock.interval_seconds ?? 1)*1_000_000n;
   const partitions=new Map(config.partitions.map(x=>[x.partition_id,x]));
   const allocations=config.allocations;
   const limits=config.risk_limits;
   return frames.map((raw,index)=>{
     const frame=obj(raw), sequence=index+1, timestamp=frame.timestamp;
-    if (typeof timestamp!=='string' || frame.sequence!==sequence || !Number.isFinite(start) ||
-        Date.parse(timestamp)!==start+index*interval*1000) throw new Error('Invalid modeled portfolio timestamp.');
+    if (typeof timestamp!=='string' || frame.sequence!==sequence ||
+        marketUniverseTimestamp(timestamp)!==start+BigInt(index)*interval) throw new Error('Invalid modeled portfolio timestamp.');
     const legs=list(frame.legs).map(obj), parts=list(frame.partitions).map(obj);
     if (legs.length!==ids.length || parts.length!==partitions.size ||
         legs.some((leg,i)=>leg.market_key!==ids[i])) throw new Error('Invalid portfolio frame cohort.');
@@ -103,7 +104,7 @@ export function portfolioRiskHistory(preview: GeneralizedPortfolioPreview, frame
       if(cmp(exact(part.reservation_deficit),zero)>0) breaches.push('RESERVATION_DEFICIT:'+id);
       const spendable=exact(part.spendable_capital), used=sum([part.used_capital,part.reserved_quote_capital,part.reserved_margin].map(exact));
       if(limits?.max_capital_utilization){
-        if(cmp(spendable,zero)<=0 && cmp(used,zero)>0) breaches.push('CAPITAL_UTILIZATION:'+id);
+        if(cmp(spendable,zero)<=0 && cmp(used,zero)>0) unavailable.push('CAPITAL_UTILIZATION:'+id);
         else threshold('CAPITAL_UTILIZATION:'+id,used,mul(spendable,exact(limits.max_capital_utilization)));
       }
     }
@@ -115,10 +116,7 @@ export function portfolioRiskHistory(preview: GeneralizedPortfolioPreview, frame
       if(leg.local_risk_state==='HALT') localHalts++;
       restrictions+=list(leg.decisions).map(obj).filter(row=>typeof row.reason==='string').length;
       const reporting=config.reporting;
-      const rate=reporting && same(a.unit,reporting.reporting_unit)?exact('1'):
-        reporting?.conversions?.find(row=>same(row.source_unit,a.unit)&&same(row.target_unit,reporting.reporting_unit)&&
-          Date.parse(row.valuation_at)===Date.parse(timestamp));
-      const value=rate && 'n' in rate ? rate : rate ? exact(rate.target_units_per_source_unit) : null;
+      const value=reportingRate(reporting,a.unit,timestamp);
       gross.push(value?mul(exact(ending.worst_case_gross_exposure),value):null);
       available.push(value?mul(exact(ending.spendable_capital),value):null);
       if(limits?.max_leg_gross_exposure) threshold('LEG_GROSS_EXPOSURE:'+ids[i],gross[i],exact(limits.max_leg_gross_exposure));
@@ -130,12 +128,23 @@ export function portfolioRiskHistory(preview: GeneralizedPortfolioPreview, frame
       threshold('MARKET_EXPOSURE_TO_SPENDABLE:'+key,capital&&cmp(capital,zero)>0?gross[i]:null,
         capital?mul(capital,exact(limits.max_market_exposure_fraction)):zero);
     if(limits?.max_dex_exposure_fraction) for(const dex of new Set(config.legs.map(x=>x.identity.dex)))
-      threshold('DEX_EXPOSURE_TO_SPENDABLE:'+ (dex||'Core'),capital&&cmp(capital,zero)>0?
+      threshold('DEX_EXPOSURE_TO_SPENDABLE:'+dex,capital&&cmp(capital,zero)>0?
         sum((gross as Exact[]).filter((_,i)=>config.legs[i].identity.dex===dex)):null,
         capital?mul(capital,exact(limits.max_dex_exposure_fraction)):zero);
     return {sequence,timestamp,breaches,unavailable,restrictions,localHalts,partitionEquity};
   });
 }
+
+function reportingRate(reporting: GeneralizedPortfolioDraft['reporting'],
+  unit: GeneralizedPortfolioDraft['partitions'][number]['unit'], timestamp: string): Exact | null {
+  if (!reporting) return null;
+  if (same(unit, reporting.reporting_unit)) return exact('1');
+  const at = marketUniverseTimestamp(timestamp);
+  const rate = reporting.conversions?.find(row => same(row.source_unit, unit) &&
+    same(row.target_unit, reporting.reporting_unit) && marketUniverseTimestamp(row.valuation_at) === at);
+  return rate ? exact(rate.target_units_per_source_unit) : null;
+}
+
 /** Comparable display series only when every partition has an explicit applicable valuation. */
 export function reportingEquity(preview:GeneralizedPortfolioPreview,row:PortfolioRiskObservation):string|null{
   const reporting=preview.config.reporting;
@@ -144,13 +153,9 @@ export function reportingEquity(preview:GeneralizedPortfolioPreview,row:Portfoli
   for(const part of preview.config.partitions){
     const balance=row.partitionEquity[part.partition_id];
     if(balance===undefined)return null;
-    if(same(part.unit,reporting.reporting_unit))values.push(exact(balance));
-    else {
-      const rate=reporting.conversions?.find(r=>same(r.source_unit,part.unit)&&same(r.target_unit,reporting.reporting_unit)&&
-        Date.parse(r.valuation_at)===Date.parse(row.timestamp));
-      if(!rate)return null;
-      values.push(mul(exact(balance),exact(rate.target_units_per_source_unit)));
-    }
+    const rate=reportingRate(reporting,part.unit,row.timestamp);
+    if(!rate)return null;
+    values.push(mul(exact(balance),rate));
   }
   return formatExact(sum(values));
 }
@@ -171,39 +176,83 @@ export function validateStressPresentation(result: GeneralizedPortfolioStressRes
   const expectedUnit=config.reporting?.reporting_unit??null;
   for(const [arm,supervision] of [[baseline,agents.baseline],[stressed,agents.stressed]] as const){
     if(!same(arm.finance.reporting_unit,expectedUnit)) throw new Error('Inconsistent stress reporting unit.');
-    portfolioRiskHistory(preview,arm.execution.frames);
+    const risk=arm.finance.risk;
+    if(!['NORMAL','WARN','REDUCE','HALT','BLOCKED'].includes(risk?.decision)||
+        !Array.isArray(risk.known_breaches)||!risk.known_breaches.every(reason=>typeof reason==='string'))
+      throw new Error('Invalid closing stress risk evidence.');
+    const frames=portfolioRiskHistory(preview,arm.execution.frames);
+    const frameTimes=new Map(frames.map(frame=>[marketUniverseTimestamp(frame.timestamp),frame.sequence]));
+    let previousSequence=0;
+    const collateralHistory=arm.finance.collateral_valuation_history;
+    if(!Array.isArray(collateralHistory)||collateralHistory.length>frames.length)
+      throw new Error('Invalid collateral valuation history.');
+    for(const row of collateralHistory){
+      const sequence=frameTimes.get(marketUniverseTimestamp(row?.timestamp));
+      if(sequence===undefined||sequence<=previousSequence) throw new Error('Invalid collateral valuation timestamp.');
+      previousSequence=sequence;
+      const {unshocked_rate_equity:before,stressed_rate_equity:after,valuation_effect:difference}=row;
+      if(before===null||after===null){
+        if(before!==null) exact(before);
+        if(after!==null) exact(after);
+        if(difference!==null) throw new Error('Incomplete collateral valuation cannot have a difference.');
+      }else if(difference===null||!exactComparison(before,after,difference)){
+        throw new Error('Invalid collateral valuation difference.');
+      }
+    }
     const table=arm.execution.supervisor_recommendations;
     if(!Array.isArray(table)) throw new Error('Missing supervisor evidence.');
     arm.finance.markets.forEach((row,i)=>{
       if(!same(row.unit,config.allocations[i].unit)||row.partition_id!==config.allocations[i].partition_id)
         throw new Error('Inconsistent stress market partition.');
     });
-    supervision.forEach(row=>{
+    supervision.forEach((row, legIndex)=>{
       const indices=row.latest_recommendation_indices;
+      const roles=['REGIME','TOXIC_FLOW','EXECUTION_QUALITY','LIQUIDITY_QUALITY','PERP_CROWDING'];
+      const witnesses=arm.execution.frames.map(raw=>{
+        const frame=obj(raw),leg=obj(list(frame.legs)[legIndex]);
+        return {frame,leg,witness:leg.authorization_witness};
+      });
+      const latest=witnesses.reverse().find(({witness})=>witness!=null);
+      const binding=latest?obj(obj(latest.witness).agent_material).recommendation_indices:[];
+      if(!same(row.roles.map(role=>role.role),roles)||!same(indices,binding)||
+          row.latest_recommendation_sequence!==(latest?.frame.sequence??null)||
+          row.latest_recommendation_timestamp!==(latest?.frame.timestamp??null)||
+          row.latest_authority_fingerprint!==(latest?.leg.agent_fingerprint??null))
+        throw new Error('Invalid supervisor recommendation binding.');
       if(!Array.isArray(indices)|| (row.latest_recommendation_sequence===null?indices.length!==0:indices.length!==5)||
           indices.some((index,i)=>!Number.isInteger(index)||index<0||index>=table.length||
-            table[index].agent!==row.roles[i].role)) throw new Error('Invalid supervisor recommendation index.');
+            table[index].agent!==roles[i])) throw new Error('Invalid supervisor recommendation index.');
     });
   }
   if(new Set(comparison.map(row=>row.metric)).size!==comparison.length) throw new Error('Duplicate stress comparison metric.');
   const riskMetrics=['capital_utilization','maximum_market_concentration','maximum_dex_concentration','maximum_collateral_concentration','max_drawdown_fraction'];
   const countMetrics=['orders','fills','local_restricted_frames','portfolio_restricted_quotes'];
-  const expected=new Set([...Object.keys(obj(obj(baseline.finance).closing)).map(key=>'closing.'+key),
-    ...Object.keys(obj(obj(baseline.finance).event_time)).map(key=>'event_time.'+key),...riskMetrics,...countMetrics]);
+  // Contract v1 names are fixed. An omitted value remains explicit inside both arms.
+  const closing=['equity','net_pnl','initial_capital','allocated_capital','unallocated_reserve','used_capital',
+    'reserved_quote_capital','reserved_margin','available_headroom','encumbrance_deficit','reservation_deficit',
+    'realized_pnl','unrealized_pnl','native_reconciliation_residual','net_funding','total_fees','gross_exposure',
+    'signed_notional','opening_equity','collateral_valuation_effect','opening_to_closing_initial_capital_revaluation',
+    'initial_margin','maintenance_margin','minimum_maintenance_headroom','minimum_projected_margin_headroom'];
+  const eventTime=['funding_received','funding_paid','net_funding','maker_fees','taker_fees','total_fees'];
+  const expected=new Set([...closing.map(key=>'closing.'+key),...eventTime.map(key=>'event_time.'+key),...riskMetrics,...countMetrics]);
   if(comparison.length!==expected.size||comparison.some(row=>!expected.has(row.metric))||
-    !same(Object.keys(obj(obj(baseline.finance).closing)).sort(),Object.keys(obj(obj(stressed.finance).closing)).sort())||
-    !same(Object.keys(obj(obj(baseline.finance).event_time)).sort(),Object.keys(obj(obj(stressed.finance).event_time)).sort()))
+      [baseline,stressed].some(({finance})=>!same(Object.keys(obj(obj(finance).closing)).sort(),closing.slice().sort())||
+        !same(Object.keys(obj(obj(finance).event_time)).sort(),eventTime.slice().sort())))
     throw new Error('Incomplete stress comparison metrics.');
   const metricValue=(arm:PortfolioStressArm, metric:string):unknown=>{
     const [scope,name]=metric.split('.');
     if(name && (scope==='closing'||scope==='event_time')) {
       const bucket=obj(obj(arm.finance)[scope]);
       if(!Object.hasOwn(bucket,name)) throw new Error('Unknown stress comparison metric.');
-      return obj(bucket[name]).exact_complete_total;
+      const value=obj(bucket[name]);
+      if(value.status==='COMPLETE' ? typeof value.exact_complete_total!=='string' :
+          !['PARTIAL','PARTITION_ONLY','INCOMPARABLE','UNAVAILABLE'].includes(String(value.status))||value.exact_complete_total!==null)
+        throw new Error('Invalid stress valuation status.');
+      return value.exact_complete_total;
     }
     const risk=obj(arm.finance.risk), finance=obj(arm.finance);
     if(riskMetrics.includes(metric)) return risk[metric];
-    if(countMetrics.includes(metric)) return String(finance[metric]);
+    if(countMetrics.includes(metric)&&Number.isSafeInteger(finance[metric])&&Number(finance[metric])>=0) return String(finance[metric]);
     throw new Error('Unknown stress comparison metric.');
   };
   for(const row of comparison){

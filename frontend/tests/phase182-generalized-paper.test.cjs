@@ -201,7 +201,7 @@ async function scopedPortfolioFixture() {
     scope: 'HYPOTHETICAL_PORTFOLIO_CONFIGURATION_ONLY', execution_eligible: false,
     source_authenticated: false, exchange_atomic_synchronization: false,
     config: { ...draft, contract_version: 'phase21-portfolio-research-v1',
-      clock: { frame_count: 12, interval_seconds: 1 } },
+      clock: { start_at: '2026-01-01T00:00:00Z', frame_count: 12, interval_seconds: 1 } },
     evaluated_at: observed_at, valid_until, accounting: [{partition, allocated_capital: '10000', unallocated_reserve: '10000'}],
     financial_bindings: [{}], initial_capital: {},
     legs: [{ identity: metadata.identity, source: dec.scoped_evidence,
@@ -238,10 +238,19 @@ test('generalized portfolio requires a current explicit preparation and verifies
   assert.equal(generalizedPortfolioRunRequest(undefined), undefined);
   assert.equal(generalizedPortfolioRunRequest(portfolio, Date.parse(valid_until)), undefined);
   assert.deepEqual(request, {config: portfolio.config, expected: portfolio.binding, evaluated_at: portfolio.evaluated_at});
-  const ending = {equity: '9997.5', reserved_quote_capital: '136.5', reserved_margin: '27', available_headroom: '9000'};
+  const ending = {equity: '9997.5', reserved_quote_capital: '136.5', reserved_margin: '27',
+    used_capital: '745', spendable_capital: '9997.5', worst_case_gross_exposure: '745', available_headroom: '9089'};
+  const partitionEnding = {...partition, ...ending, equity: '19997.5', allocated_capital: '10000',
+    unallocated_reserve: '10000', encumbrance_deficit: '0', reservation_deficit: '0'};
+  const frames = Array.from({length: 12}, (_, index) => ({
+    sequence: index + 1,
+    timestamp: `2026-01-01T00:00:${String(index).padStart(2, '0')}Z`,
+    legs: [{market_key: 'HYPERLIQUID:MAINNET:HIP3_PERP:xyz:GOLD', ending, decisions: [], local_risk_state: 'NORMAL'}],
+    partitions: [partitionEnding],
+  }));
   const valuation = (metric, amount) => ({metric, status: 'PARTITION_ONLY', authority: 'NONE', reporting_unit: null,
     exact_complete_total: null, rounded_complete_total: null,
-    partition_values: [{native: {partition_id: partition.partition_id, amount}, reason: 'REPORTING_UNIT_UNDECLARED'}]});
+    partition_values: [{native: {partition_id: partition.partition_id, unit: partition.unit, amount}, reason: 'REPORTING_UNIT_UNDECLARED'}]});
   const payload = {contract_version: 'phase21-portfolio-execution-v1', scope: 'HYPOTHETICAL_PORTFOLIO_PAPER',
     authority: 'NONE', read_only: true, execution_eligible: false, simulated: true, preview: portfolio,
     execution_assumptions: researchPaperDefaults(), execution: {
@@ -249,8 +258,8 @@ test('generalized portfolio requires a current explicit preparation and verifies
         simulation: {scenario: proposal.scenario, simulated: true, engine_version: 'phase10.1-v3',
           market_profile_fingerprint: portfolio.legs[0].profile_fingerprint, run_fingerprint: 'e'.repeat(64),
           dataset_fingerprint: 'f'.repeat(64), metrics: {frame_count: 12, fill_count: 2},
-          vault: {mode: 'PAPER', net_pnl_quote: '-2.5'}}}], frames: Array.from({length: 12}, () => ({})),
-      partitions: [{...partition, ...ending, equity: '19997.5', allocated_capital: '10000', unallocated_reserve: '10000'}],
+          vault: {mode: 'PAPER', net_pnl_quote: '-2.5'}}}], frames,
+      partitions: [partitionEnding],
       equity: valuation('EQUITY', '19997.5'), pnl: valuation('NET_PNL', '-2.5'),
       exposure: {gross: valuation('GROSS_EXPOSURE', '745')},
     }};
@@ -262,6 +271,8 @@ test('generalized portfolio requires a current explicit preparation and verifies
     wire => { wire.execution.legs[0].status = 'ELIGIBLE'; },
     wire => { wire.execution.legs[0].allocation = {...allocation, amount: '12000'}; },
     wire => { wire.execution.equity.rounded_complete_total = '19997.5'; },
+    wire => { wire.execution.equity.partition_values[0].native.unit = {...partition.unit, asset_reference: 'other:unit'}; },
+    wire => { wire.execution.frames[0] = {}; },
     wire => { wire.preview.binding.preview_fingerprint = 'f'.repeat(64); },
   ]) {
     const altered = structuredClone(payload);

@@ -21,6 +21,7 @@ const same=(a:unknown,b:unknown)=>canonicalResearchJson(a)===canonicalResearchJs
 const label=(identity:GeneralizedPortfolioLeg['identity'])=>identity.dex?identity.dex+':'+identity.instrument_name:identity.instrument_name;
 const name=(unit:Unit)=>unit.kind==='HYPOTHETICAL_QUOTE'?'PAPER quote units':unit.symbol||'Unspecified token';
 const decimalPattern='-?[0-9]+(?:[.][0-9]+)?';
+const maxValuationRows=8;
 function editable(text:string):GeneralizedPortfolioDraft|undefined{
   if(!text.trim()) return undefined;
   try{
@@ -288,7 +289,9 @@ export function GeneralizedPortfolioBuilder({text,change,disabled,onBusy}:{text:
               <button type="button" onClick={()=>edit({...draft,reporting:{...reporting,conversions:(reporting.conversions??[]).filter((_,i)=>i!==index)}})}>Remove valuation</button>
             </div>;
           })}
-          <button type="button" disabled={!available.length||(reporting.conversions?.length??0)>=8}
+          <p className="muted">{reporting.conversions?.length??0} of {maxValuationRows} directed valuation rows.
+            Comparable values require a rate for each distinct native unit at the exact modeled time.</p>
+          <button type="button" disabled={!available.length||(reporting.conversions?.length??0)>=maxValuationRows}
             onClick={()=>edit({...draft,reporting:{...reporting,conversions:[...(reporting.conversions??[]),{
               source_unit:available[0],target_unit:reporting.reporting_unit,target_units_per_source_unit:'',valuation_at:draft.clock.start_at??''}]}})}>Add explicit valuation</button>
         </>;
