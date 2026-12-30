@@ -1,11 +1,19 @@
 """Local read-only PAPER computation; configuration is the only client input."""
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from starlette.responses import Response
 
 from app.api.historical_replay import NO_STORE
+from app.api.market_universe import _until_disconnect
 from app.infrastructure.research import ResearchUnavailableError
+from app.market_data.market_universe_discovery import RATE_LIMIT_BACKOFF
 from app.portfolio_research.aggregation import bounded_json
 from app.portfolio_research.config import PortfolioResponseTooLarge
+from app.portfolio_research.generalized import GeneralizedPortfolioDraft
+from app.portfolio_research.generalized_preview import (
+    GeneralizedPortfolioPreview, PortfolioPreviewRejected, prepare_generalized_portfolio,
+)
 from app.portfolio_research.models import (PortfolioResearchRunRequest, PortfolioExecutedResult,
     PortfolioAnalysisRequest, PortfolioAnalysisResult, PortfolioStressRequest, PortfolioStressResult)
 from app.portfolio_research.preview import PortfolioDraft, PreviewResult, prepare
@@ -14,6 +22,74 @@ from app.portfolio_research.terminal_models import TerminalRequest, TerminalResu
 from app.simulation.executor import ResearchBusyError
 
 router = APIRouter(prefix="/portfolio-research", tags=["portfolio-research"])
+
+
+class GeneralizedPreviewRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                raise HTTPException(422, {"code": "CONFIGURATION_INVALID"}, headers=NO_STORE) from None
+
+        return handle
+
+
+generalized_router = APIRouter(route_class=GeneralizedPreviewRoute)
+
+
+def _generalized_rejection(exc: PortfolioPreviewRejected) -> HTTPException:
+    code = exc.code
+    headers = NO_STORE
+    if code in {"SCOPED_GENERATION_STALE", "METADATA_FINGERPRINT_MISMATCH", "SCOPED_BINDING_MISMATCH"}:
+        status = 409
+    elif code in {"BUSY", "RATE_LIMITED"}:
+        status = 429
+        if code == "RATE_LIMITED":
+            headers = NO_STORE | {"Retry-After": str(RATE_LIMIT_BACKOFF)}
+    elif code == "TIMEOUT":
+        status = 504
+    elif code in {"DISABLED", "CLOSED", "NETWORK_ERROR", "FORBIDDEN", "UPSTREAM_ERROR", "SDK_UNAVAILABLE"}:
+        status = 503
+    elif code == "EVIDENCE_TOO_LARGE":
+        status = 413
+    else:
+        status = 422
+    detail = {"code": code}
+    if exc.market_key is not None:
+        detail["market_key"] = exc.market_key
+    return HTTPException(status, detail, headers=headers)
+
+
+@generalized_router.post("/generalized/preview", response_model=GeneralizedPortfolioPreview)
+async def generalized_preview(body: GeneralizedPortfolioDraft, request: Request):
+    state = request.app.state
+    if getattr(state, "recovery_read_only", False):
+        raise HTTPException(403, {"code": "RESTORE_REVIEW_REQUIRED"}, headers=NO_STORE)
+    if getattr(state, "recovery_draining", False):
+        raise HTTPException(503, {"code": "DRAINING"}, headers=NO_STORE)
+    try:
+        result = await _until_disconnect(request, prepare_generalized_portfolio(
+            body, state.market_universe_discovery, state.simulation_executor.preflight,
+        ), "Generalized portfolio preview disconnected")
+        return Response(result.bounded_json(), media_type="application/json", headers=NO_STORE)
+    except PortfolioPreviewRejected as exc:
+        raise _generalized_rejection(exc) from None
+    except PortfolioResponseTooLarge:
+        raise HTTPException(413, {"code": "RESPONSE_TOO_LARGE"}, headers=NO_STORE) from None
+    except ResearchBusyError:
+        raise HTTPException(429, {"code": "PAPER_WORKER_BUSY"}, headers=NO_STORE) from None
+    except (ArithmeticError, ValueError):
+        raise HTTPException(422, {"code": "CONFIGURATION_INVALID"}, headers=NO_STORE) from None
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(500, {"code": "PORTFOLIO_PREVIEW_UNAVAILABLE"}, headers=NO_STORE) from None
+
+
+router.include_router(generalized_router)
 
 
 def _liquidity_rejection(exc: LiquidityDepthError) -> HTTPException:
