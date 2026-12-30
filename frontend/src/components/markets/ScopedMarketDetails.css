@@ -1,0 +1,29 @@
+.scopedMarketDetails h4 {
+  margin: 16px 0 8px;
+  color: var(--text-primary);
+}
+
+.scopedMarketDetails .researchDetails dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.scopedMarketDetails .capabilityDescription,
+.scopedMarketProvenance code {
+  display: block;
+  margin-top: 4px;
+}
+
+.scopedMarketProvenance {
+  margin-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.scopedMarketProvenance summary {
+  min-height: 40px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+@media (max-width: 420px) {
+  .scopedMarketDetails .researchDetails { grid-template-columns: 1fr; }
+}
