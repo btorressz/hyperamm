@@ -10,6 +10,7 @@ from app.market_data.perp_context import build_perp_market_context
 from app.references.models import GENERALIZED_REFERENCE_SOURCE
 from .models import GeneralizedSimulationReferencePrices, SimulationDataset, SimulationFrame, SimulationReferencePrices
 from .market_profiles import GeneralizedPrecisionError, normalize_price, price_quantum, round_level
+from .scoped_scenario import ScopedScenarioAssumptions
 
 
 BPS=Decimal("10000")
@@ -149,7 +150,10 @@ def generate_scenario(
     interval_seconds:int=1,
     market_profile=None,
     generalized_profile=None,
+    scoped_assumptions: ScopedScenarioAssumptions | None = None,
 )->SimulationDataset:
+    if scoped_assumptions is not None and generalized_profile is None:
+        raise ValueError("scoped scenario assumptions require a generalized profile")
     if generalized_profile is not None:
         if market_profile is not None or market != generalized_profile.market:
             raise ValueError("generalized scenario identity mismatch")
@@ -171,6 +175,8 @@ def generate_scenario(
         ts=start_time.astimezone(timezone.utc)+timedelta(seconds=i*interval_seconds)
         mid=(_price_for(scenario,i,Decimal("3000"),frames) * start_price / Decimal("3000")
              if scaled else _price_for(scenario,i,start_price,frames))
+        if scoped_assumptions is not None:
+            mid = start_price + (mid - start_price) * scoped_assumptions.movement_multiplier
         if not mid.is_finite() or mid<=0:raise ValueError("scenario generated invalid mid price")
         spread=max(Decimal(".2") * (start_price / Decimal("3000") if scaled else 1),mid*Decimal("0.0001"))
         best_bid=mid-spread/Decimal("2");best_ask=mid+spread/Decimal("2")
@@ -178,7 +184,8 @@ def generate_scenario(
             precision = generalized_profile.sz_decimals
             spacing = max(spread / 2, price_quantum(mid * Decimal("1.01"), precision))
             size_scale = generalized_profile.synthetic_top_depth_quote / (start_price * 6)
-            sizes = tuple(tuple(depth * size_scale / level for level in range(1, 6))
+            levels = 5 if scoped_assumptions is None else scoped_assumptions.book_levels_per_side
+            sizes = tuple(tuple(depth * size_scale / level for level in range(1, levels + 1))
                           for depth in _depths(scenario, i))
             bids, asks = _generalized_book(mid, spread, spacing, sizes, precision)
             best_bid, best_ask = bids[0].price, asks[0].price
@@ -209,7 +216,9 @@ def generate_scenario(
             oracle = normalize_price(oracle, precision)
             mark = normalize_price(mark, precision)
         funding=_funding(scenario,i)
-        if generalized_profile is not None and generalized_profile.economics.funding_interval_seconds is None:
+        if scoped_assumptions is not None:
+            funding = scoped_assumptions.funding_rate
+        elif generalized_profile is not None and generalized_profile.economics.funding_interval_seconds is None:
             funding = Decimal(0)
         oi=Decimal("250000")+Decimal(i*10)
         if generalized_profile is not None:

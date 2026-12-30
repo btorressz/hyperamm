@@ -23,6 +23,7 @@ from app.market_data.market_universe_contracts import (
     DiscoveryEligibility, MarketInstrumentIdentity, MarketUniverseMetadata, Network, UtcDatetime, _strict_bool,
     evaluate_discovery,
 )
+from app.market_data.scoped_paper_evidence import ScopedPaperEvidence, ScopedPaperSelection
 from app.references.models import GENERALIZED_REFERENCE_SOURCE, SYNTHETIC_AGREEMENT
 from app.risk.firewall import RiskFirewallConfig
 from app.risk.limits import validate_quotes
@@ -39,8 +40,10 @@ from .config import SimulationConfig
 from .market_profiles import GeneralizedPrecisionError, round_level, validate_price
 from .models import Fingerprint, SimulationDataset, SimulationResult, stable_fingerprint
 from .scenarios import ScenarioName, generate_scenario
+from .scoped_scenario import ScopedScenarioAssumptions
 
 PROFILE_VERSION = "phase182-v1"
+SCOPED_BINDING_VERSION = "phase204-v1"
 MAX_FRAMES = 120
 MAX_RESPONSE_BYTES = 2_000_000
 DECIMAL_CONTEXT = Context(prec=28)
@@ -73,6 +76,9 @@ Reason = Literal[
     "RISK_MARGIN_MODE_UNSUPPORTED", "RISK_LEVERAGE_UNSUPPORTED", "RISK_CAPITAL_INSUFFICIENT",
     "RISK_EXPOSURE_INVALID", "ASSET_POLICY_FINGERPRINT_MISMATCH", "ADVISORY_FINGERPRINT_MISMATCH",
     "ADVISORY_UNAVAILABLE", "ADVISORY_STALE", "ORDER_NOTIONAL_TOO_SMALL",
+    "SCOPED_GENERATION_STALE", "SCOPED_EVIDENCE_FINGERPRINT_MISMATCH",
+    "MARKET_HALTED", "MARKET_PAUSED", "PRECISION_UNSUPPORTED", "UNSUPPORTED_INSTRUMENT_PAYOFF",
+    "SCOPED_ADVISORY_UNSUPPORTED", "ASSET_POLICY_REQUIRED", "PAPER_WORKER_BUSY", "NO_EXECUTABLE_QUOTES",
 ]
 REASONS = {
     "ADMITTED": ("admission", "The captured scenario is eligible for local hypothetical PAPER research."),
@@ -105,6 +111,16 @@ REASONS = {
     "ADVISORY_UNAVAILABLE": ("advisory_snapshot_fingerprint", "The server has no retained advisory snapshot for this fingerprint."),
     "ADVISORY_STALE": ("advisory_snapshot_fingerprint", "The advisory snapshot expired. Refresh the advisory evidence."),
     "ORDER_NOTIONAL_TOO_SMALL": ("minimum_order_notional", "A normalized quote is below the selected minimum order notional."),
+    "SCOPED_GENERATION_STALE": ("scoped_generation", "The selected metadata generation expired or changed. Refresh and select the market again."),
+    "SCOPED_EVIDENCE_FINGERPRINT_MISMATCH": ("scoped_evidence_fingerprint", "The selected research evidence changed. Check eligibility again."),
+    "MARKET_HALTED": ("trading_state", "The source explicitly reports a halt for this instrument."),
+    "MARKET_PAUSED": ("trading_state", "The source explicitly reports a pause for this instrument."),
+    "PRECISION_UNSUPPORTED": ("instrument_precision", "The discovered instrument precision cannot be modeled."),
+    "UNSUPPORTED_INSTRUMENT_PAYOFF": ("instrument_payoff", "The instrument cannot be modeled as a linear perpetual."),
+    "SCOPED_ADVISORY_UNSUPPORTED": ("advisory_snapshot_fingerprint", "The advisory snapshot requires a legacy catalog binding."),
+    "ASSET_POLICY_REQUIRED": ("asset_amm_policy", "Preview an asset policy with an explicit AMM model before checking eligibility."),
+    "PAPER_WORKER_BUSY": ("worker_capacity", "The local PAPER worker or preflight slot is busy. Try again when it is available."),
+    "NO_EXECUTABLE_QUOTES": ("simulation_quotes", "The simulator could not authorize a positive quote within the declared assumptions."),
 }
 UNAVAILABLE_REASONS = {"METADATA_UNAVAILABLE", "METADATA_STALE", "RISK_SOURCE_UNAVAILABLE", "RISK_SOURCE_STALE",
                        "ADVISORY_UNAVAILABLE", "ADVISORY_STALE"}
@@ -117,7 +133,8 @@ class PaperContract(Evidence):
     @model_serializer(mode="wrap")
     def omit_unset_extensions(self, serialize):
         payload = serialize(self)
-        for name in ("research_risk", "risk_model", "risk_source", "risk_source_status", "asset_amm_policy"):
+        for name in ("research_risk", "risk_model", "risk_source", "risk_source_status", "asset_amm_policy",
+                     "scoped_selection", "scoped_scenario", "scoped_evidence", "scoped_evidence_fingerprint"):
             if payload.get(name) is None:
                 payload.pop(name, None)
         return payload
@@ -160,6 +177,8 @@ class PaperProposal(PaperContract):
     economics: HypotheticalEconomics
     research_risk: ResearchRiskSettings | None = None
     asset_amm_policy: AssetAmmResearchPolicy | None = None
+    scoped_selection: ScopedPaperSelection | None = None
+    scoped_scenario: ScopedScenarioAssumptions | None = None
 
     @field_validator("asset_amm_policy", mode="before")
     @classmethod
@@ -177,11 +196,21 @@ class PaperFingerprintBinding(Evidence):
     catalog_fingerprint: Fingerprint | None = None
     research_risk_fingerprint: Fingerprint | None = None
     asset_policy_fingerprint: Fingerprint | None = None
+    binding_version: Literal["phase204-v1"] | None = None
+    scoped_evidence_fingerprint: Fingerprint | None = None
+
+    @model_validator(mode="after")
+    def verify_scope(self):
+        if ((self.binding_version is None) != (self.scoped_evidence_fingerprint is None)
+                or (self.binding_version is not None and self.catalog_fingerprint is not None)):
+            raise ValueError("inconsistent scoped PAPER fingerprint binding")
+        return self
 
     @model_serializer(mode="wrap")
     def omit_unset_extensions(self, serialize):
         payload = serialize(self)
-        for name in ("research_risk_fingerprint", "asset_policy_fingerprint"):
+        for name in ("research_risk_fingerprint", "asset_policy_fingerprint", "binding_version",
+                     "scoped_evidence_fingerprint"):
             if payload.get(name) is None:
                 payload.pop(name, None)
         return payload
@@ -191,7 +220,7 @@ class PaperRunRequest(PaperProposal):
     expected: PaperFingerprintBinding
 
 
-def _profile_fingerprint(metadata, reference, depth, economics):
+def _profile_fingerprint(metadata, reference, depth, economics, scoped_evidence_fingerprint=None):
     return stable_fingerprint({
         "profile_version": PROFILE_VERSION,
         "metadata": metadata.model_dump(exclude={"observed_at", "universe_index"}),
@@ -200,6 +229,7 @@ def _profile_fingerprint(metadata, reference, depth, economics):
         "reference_source": "USER_SUPPLIED_SYNTHETIC",
         "evidence_boundary": PAPER_EVIDENCE,
         "economics": economics,
+        **({"scoped_evidence_fingerprint": scoped_evidence_fingerprint} if scoped_evidence_fingerprint else {}),
     })
 
 
@@ -210,6 +240,7 @@ class GeneralizedMarketProfile(PaperContract):
     exchange_coin: str = Field(max_length=97)
     metadata_fingerprint: Fingerprint
     profile_fingerprint: Fingerprint
+    scoped_evidence_fingerprint: Fingerprint | None = None
     simulated_reference_price: ResearchDecimal = Field(gt=0, le=Decimal("10000000"))
     synthetic_top_depth_quote: ResearchDecimal = Field(gt=0, le=100_000_000)
     economics: HypotheticalEconomics
@@ -231,7 +262,8 @@ class GeneralizedMarketProfile(PaperContract):
                 or self.discovery.metadata_fingerprint != self.metadata_fingerprint
                 or self.metadata_fingerprint != self.metadata.fingerprint()
                 or self.profile_fingerprint != _profile_fingerprint(
-                    self.metadata, self.simulated_reference_price, self.synthetic_top_depth_quote, self.economics)):
+                    self.metadata, self.simulated_reference_price, self.synthetic_top_depth_quote, self.economics,
+                    self.scoped_evidence_fingerprint)):
             raise ValueError("generalized profile evidence mismatch")
         return self
 
@@ -287,7 +319,7 @@ class GeneralizedMarketProfile(PaperContract):
 
 
 def candidate(metadata: MarketUniverseMetadata, discovery: DiscoveryEligibility,
-              proposal: PaperProposal) -> GeneralizedMarketProfile:
+              proposal: PaperProposal, *, scoped_evidence_fingerprint=None) -> GeneralizedMarketProfile:
     if metadata.identity != proposal.identity:
         raise ValueError("generalized profile source identity mismatch")
     return GeneralizedMarketProfile(
@@ -296,8 +328,10 @@ def candidate(metadata: MarketUniverseMetadata, discovery: DiscoveryEligibility,
         metadata_fingerprint=metadata.fingerprint(), simulated_reference_price=proposal.simulated_reference_price,
         synthetic_top_depth_quote=proposal.synthetic_top_depth_quote, economics=proposal.economics,
         evidence_boundary=PAPER_EVIDENCE,
+        scoped_evidence_fingerprint=scoped_evidence_fingerprint,
         profile_fingerprint=_profile_fingerprint(metadata, proposal.simulated_reference_price,
-                                                 proposal.synthetic_top_depth_quote, proposal.economics),
+                                                 proposal.synthetic_top_depth_quote, proposal.economics,
+                                                 scoped_evidence_fingerprint),
     )
 
 
@@ -314,6 +348,7 @@ class PaperAdmission(PaperContract):
     risk_model: ResearchRiskModel | None = None
     risk_source: MarketFinancialObservation | None = None
     risk_source_status: SourceStatus | None = None
+    scoped_evidence: ScopedPaperEvidence | None = None
     limitations: tuple[str, ...] = Field(default=LIMITATIONS, max_length=len(LIMITATIONS))
     scope: Literal["LOCAL_PAPER_ONLY"] = "LOCAL_PAPER_ONLY"
     authority: Literal["NONE"] = "NONE"
@@ -344,10 +379,21 @@ class PaperAdmission(PaperContract):
                     <= self.profile.metadata.observed_at + timedelta(days=1)
                     or self.binding.metadata_fingerprint != self.profile.metadata_fingerprint
                     or self.binding.profile_fingerprint != self.profile.profile_fingerprint
+                    or self.binding.scoped_evidence_fingerprint != self.profile.scoped_evidence_fingerprint
                     or self.binding.research_risk_fingerprint != (
                         self.risk_model.fingerprint() if self.risk_model is not None else None
                     )):
                 raise ValueError("missing or inconsistent admission evidence")
+            if self.scoped_evidence is None:
+                if self.binding.scoped_evidence_fingerprint is not None:
+                    raise ValueError("missing scoped research evidence")
+            elif (self.binding.scoped_evidence_fingerprint != self.scoped_evidence.fingerprint()
+                    or self.profile.metadata != self.scoped_evidence.metadata
+                    or self.evaluated_at < self.scoped_evidence.evaluated_at
+                    or self.valid_until > self.scoped_evidence.valid_until
+                    or (self.risk_model is not None and self.risk_model.source is not None
+                        and self.risk_model.source != self.scoped_evidence.financial)):
+                raise ValueError("scoped research admission evidence mismatch")
         elif self.binding is not None or self.valid_until is not None:
             raise ValueError("rejected admission cannot bind execution inputs")
         return self
@@ -392,12 +438,24 @@ def baseline_strategy(market: str, precision: int, reference: Decimal, minimum_o
 
 def _build_scenario(proposal, profile):
     precision, reference = profile.sz_decimals, profile.simulated_reference_price
-    strategy = baseline_strategy(profile.market, precision, reference, proposal.minimum_order_notional)
-    hard = strategy.hard_inventory_limit_base
+    scoped = proposal.scoped_scenario
+    if scoped is None:
+        strategy = baseline_strategy(profile.market, precision, reference, proposal.minimum_order_notional)
+        hard = strategy.hard_inventory_limit_base
+    else:
+        # Explicit scoped controls can represent a coarse lot even when the
+        # legacy minimum-notional sizing formula would round that lot to zero.
+        strategy = StrategyConfig(market=profile.market, size_tolerance=Decimal(1).scaleb(-precision) / 10)
+        with localcontext(Context(prec=80)):
+            hard = quantize_size(scoped.capital_quote / reference, precision)
+        if hard <= 0:
+            raise ResearchRiskError("RISK_CAPITAL_INSUFFICIENT")
     risk = RiskFirewallConfig(max_projected_long_base=hard, max_projected_short_base=hard)
     if proposal.asset_amm_policy is not None:
         strategy = apply_asset_research_policy(strategy, proposal.asset_amm_policy, metadata=profile.metadata)
         target, limit = strategy.target_inventory_base, strategy.hard_inventory_limit_base
+        if scoped is not None and quantize_size(abs(target), precision) != abs(target):
+            raise GeneralizedPrecisionError("SIZE_UNREPRESENTABLE")
         # The existing absolute cap and the target-relative policy both apply.
         with localcontext(Context(prec=80)):
             long_limit = quantize_size(min(hard, limit, limit + target), precision)
@@ -406,9 +464,12 @@ def _build_scenario(proposal, profile):
             max_projected_long_base=long_limit, max_projected_short_base=short_limit,
         )
         if not -risk.max_projected_short_base < target < risk.max_projected_long_base:
+            if scoped is not None:
+                raise ResearchRiskError("RISK_EXPOSURE_INVALID")
             raise ValueError("inventory target is outside the PAPER exposure limit")
     economics = profile.economics
     simulation = SimulationConfig(
+        **({"initial_equity_quote": scoped.capital_quote} if scoped is not None else {}),
         max_frames=proposal.frames, record_trace=proposal.trace_max_points > 0,
         trace_max_points=min(proposal.frames, proposal.trace_max_points),
         accounting=AccountingConfig(
@@ -419,11 +480,11 @@ def _build_scenario(proposal, profile):
         ),
     )
     dataset = generate_scenario(proposal.scenario, frames=proposal.frames, market=profile.market,
-                                generalized_profile=profile)
+                                generalized_profile=profile, scoped_assumptions=scoped)
     return PreparedScenario(dataset, strategy, AgentConfig(), risk, simulation)
 
 
-def _preflight(prepared, profile, risk_model, *, minimum_order_notional=None):
+def _preflight(prepared, profile, risk_model, *, minimum_order_notional=None, scoped=False):
     strategy = prepared.strategy
     history = MarketPriceHistory()
     engine = QuoteEngine()
@@ -442,8 +503,10 @@ def _preflight(prepared, profile, risk_model, *, minimum_order_notional=None):
             quotes, inventory.reservation_price, preflight=True, minimum_order_notional=minimum_order_notional,
             side_liquidity=strategy.total_liquidity if minimum_order_notional is not None else None,
         )
+        if scoped and sum(q.size * q.price for q in rounded) > limits.max_aggregate_notional:
+            raise ResearchRiskError("RISK_EXPOSURE_INVALID")
         validate_quotes(rounded, frame.market, limits)
-        if minimum_order_notional is not None and index == 0:
+        if minimum_order_notional is not None and (index == 0 or scoped):
             if (sum(q.size for q in rounded if q.side == "BID") > prepared.risk.max_projected_long_base
                     or sum(q.size for q in rounded if q.side == "ASK") > prepared.risk.max_projected_short_base):
                 raise ResearchRiskError("RISK_EXPOSURE_INVALID")
@@ -488,7 +551,8 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
                        metadata_current: bool = True, expected: PaperFingerprintBinding | None = None,
                        catalog_fingerprint: str | None = None, catalog_valid_until: datetime | None = None,
                        risk_source: MarketFinancialObservation | None = None,
-                       advisory_evidence: tuple[AdvisorySnapshot, datetime] | None = None):
+                       advisory_evidence: tuple[AdvisorySnapshot, datetime] | None = None,
+                       scoped_evidence: ScopedPaperEvidence | None = None):
     """Validate captured inputs before spending capacity compiling a scenario."""
 
     proposal = PaperProposal.model_validate(proposal)
@@ -506,8 +570,28 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
     metadata = MarketUniverseMetadata.model_validate(metadata)
     if metadata.identity != identity:
         return reject("IDENTITY_MISMATCH")
+    selection = proposal.scoped_selection
+    scope_fingerprint = None
+    if selection is not None:
+        if (scoped_evidence is None or catalog_fingerprint is not None or catalog_valid_until is not None
+                or scoped_evidence.metadata != metadata or scoped_evidence.max_age_seconds != max_age_seconds
+                or not scoped_evidence.evaluated_at <= evaluated_at < scoped_evidence.valid_until
+                or scoped_evidence.generation.generation_id != selection.generation_id):
+            return reject("SCOPED_GENERATION_STALE")
+        if selection.metadata_fingerprint != scoped_evidence.metadata_fingerprint:
+            return reject("METADATA_FINGERPRINT_MISMATCH")
+        if proposal.scoped_scenario is None:
+            return reject("CONFIGURATION_INVALID")
+        if proposal.asset_amm_policy is None:
+            return reject("ASSET_POLICY_REQUIRED")
+        if proposal.asset_amm_policy.advisory_snapshot_fingerprint is not None:
+            return reject("SCOPED_ADVISORY_UNSUPPORTED")
+        scope_fingerprint = scoped_evidence.fingerprint()
+        risk_source = scoped_evidence.financial
+    elif scoped_evidence is not None or proposal.scoped_scenario is not None:
+        return reject("CONFIGURATION_INVALID")
     discovery = evaluate_discovery(metadata, evaluated_at=evaluated_at, max_age_seconds=max_age_seconds)
-    profile = candidate(metadata, discovery, proposal)
+    profile = candidate(metadata, discovery, proposal, scoped_evidence_fingerprint=scope_fingerprint)
     if discovery.reason == "NOT_LISTED":
         return reject("MARKET_DELISTED")
     if not discovery.discovery_eligible or not metadata_current:
@@ -516,6 +600,8 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
     valid_until = metadata.observed_at + timedelta(seconds=max_age_seconds)
     if catalog_valid_until is not None:
         valid_until = min(valid_until, catalog_valid_until)
+    if scoped_evidence is not None:
+        valid_until = min(valid_until, scoped_evidence.valid_until)
     if evaluated_at >= valid_until:
         return reject("METADATA_STALE")
     if expected is not None:
@@ -524,6 +610,8 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
             return reject("METADATA_FINGERPRINT_MISMATCH")
         if expected.catalog_fingerprint != catalog_fingerprint:
             return reject("CATALOG_FINGERPRINT_MISMATCH")
+        if expected.scoped_evidence_fingerprint != scope_fingerprint:
+            return reject("SCOPED_EVIDENCE_FINGERPRINT_MISMATCH")
         if expected.profile_fingerprint != profile.profile_fingerprint:
             return reject("PROFILE_FINGERPRINT_MISMATCH")
     risk_model = None
@@ -548,7 +636,11 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
             return reject("NETWORK_MISMATCH" if policy.identity.network != network else "IDENTITY_MISMATCH")
         if policy.metadata_fingerprint != profile.metadata_fingerprint:
             return reject("METADATA_FINGERPRINT_MISMATCH")
-        if catalog_valid_until is None or catalog_fingerprint is None or policy.catalog_fingerprint != catalog_fingerprint:
+        if scope_fingerprint is not None:
+            if policy.scoped_evidence_fingerprint != scope_fingerprint or policy.catalog_fingerprint is not None:
+                return reject("SCOPED_EVIDENCE_FINGERPRINT_MISMATCH")
+        elif (policy.scoped_evidence_fingerprint is not None or catalog_valid_until is None
+                or catalog_fingerprint is None or policy.catalog_fingerprint != catalog_fingerprint):
             return reject("CATALOG_FINGERPRINT_MISMATCH")
         if policy.simulated_reference_price != proposal.simulated_reference_price or policy.declared_at > evaluated_at:
             return reject("CONFIGURATION_INVALID")
@@ -566,9 +658,14 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
         policy_fingerprint = draft.policy_fingerprint
     if expected is not None and expected.asset_policy_fingerprint != policy_fingerprint:
         return reject("ASSET_POLICY_FINGERPRINT_MISMATCH")
-    if proposal.scenario in FUNDING_SCENARIOS:
-        interval = proposal.economics.funding_interval_seconds
-        if interval is None or interval >= proposal.frames:
+    interval = proposal.economics.funding_interval_seconds
+    if proposal.scenario in FUNDING_SCENARIOS and (interval is None or interval >= proposal.frames):
+        return reject("FUNDING_MODEL_UNSUPPORTED")
+    if proposal.scoped_scenario is not None:
+        rate = proposal.scoped_scenario.funding_rate
+        if ((rate != 0 and (interval is None or interval >= proposal.frames))
+                or (proposal.scenario == ScenarioName.POSITIVE_FUNDING_STRESS and rate <= 0)
+                or (proposal.scenario == ScenarioName.NEGATIVE_FUNDING_STRESS and rate >= 0)):
             return reject("FUNDING_MODEL_UNSUPPORTED")
     if ((proposal.scenario == ScenarioName.FLASH_MOVE and proposal.frames < 3)
             or (proposal.scenario == ScenarioName.LIQUIDITY_SHOCK and proposal.frames < 5)):
@@ -581,7 +678,8 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
         if not valid_price:
             return reject("PRICE_UNREPRESENTABLE")
     return PaperAssessment(proposal, profile, evaluated_at, valid_until, expected,
-                           catalog_fingerprint, risk_model, risk_fingerprint, policy_fingerprint, risk_evidence)
+                           catalog_fingerprint, risk_model, risk_fingerprint, policy_fingerprint, risk_evidence,
+                           scoped_evidence)
 
 
 @dataclass(frozen=True)
@@ -596,6 +694,7 @@ class PaperAssessment:
     risk_fingerprint: str | None
     policy_fingerprint: str | None
     risk_evidence: dict
+    scoped_evidence: ScopedPaperEvidence | None = None
 
     def compile(self, catalog_guard, advisory_evidence, clock):
         rejection = paper_freshness_rejection(
@@ -620,9 +719,12 @@ class PaperAssessment:
                     metadata_fingerprint=profile.metadata_fingerprint, profile_fingerprint=profile.profile_fingerprint,
                     catalog_fingerprint=self.catalog_fingerprint, research_risk_fingerprint=self.risk_fingerprint,
                     asset_policy_fingerprint=self.policy_fingerprint,
+                    binding_version=SCOPED_BINDING_VERSION if self.scoped_evidence is not None else None,
+                    scoped_evidence_fingerprint=profile.scoped_evidence_fingerprint,
                     configuration_fingerprint=stable_fingerprint({
                         "profile_fingerprint": profile.profile_fingerprint, "proposal": proposal,
-                        "catalog_fingerprint": self.catalog_fingerprint,
+                        **({"scoped_evidence_fingerprint": profile.scoped_evidence_fingerprint}
+                           if self.scoped_evidence is not None else {"catalog_fingerprint": self.catalog_fingerprint}),
                         "engine_version": version.SIMULATION_ENGINE_VERSION, "dataset": prepared.dataset.fingerprint,
                         "strategy": prepared.strategy, "agents": prepared.agents, "risk": prepared.risk,
                         "simulation": prepared.simulation,
@@ -637,7 +739,8 @@ class PaperAssessment:
                         _preflight(prepared, profile, self.risk_model)
                     else:
                         _preflight(prepared, profile, self.risk_model,
-                                   minimum_order_notional=proposal.minimum_order_notional)
+                                   minimum_order_notional=proposal.minimum_order_notional,
+                                   scoped=proposal.scoped_scenario is not None)
             except ResearchRiskError as exc:
                 return reject(exc.reason)
             except GeneralizedPrecisionError as exc:
@@ -646,6 +749,7 @@ class PaperAssessment:
                 return reject("SCENARIO_INFEASIBLE")
         return decision(self.proposal.identity, self.evaluated_at, "ADMITTED", profile=profile, binding=binding,
                         valid_until=self.valid_until, risk_model=self.risk_model,
+                        scoped_evidence=self.scoped_evidence,
                         risk_source_status=self.risk_evidence.get("risk_source_status")), prepared
 
 
@@ -661,6 +765,9 @@ def paper_freshness_rejection(admission, now, catalog_guard, advisory_evidence):
     if now < admission.valid_until and (catalog_guard is None or catalog_guard()):
         return None
     reason = "RISK_SOURCE_STALE" if admission.risk_model and admission.risk_model.source else "METADATA_STALE"
+    if admission.scoped_evidence is not None:
+        if now >= admission.scoped_evidence.valid_until or (catalog_guard is not None and not catalog_guard()):
+            reason = "SCOPED_GENERATION_STALE"
     if advisory_evidence is not None and now >= advisory_evidence[1]:
         reason = "ADVISORY_STALE"
     return decision(admission.profile.metadata.identity, now, reason, profile=admission.profile)
@@ -691,10 +798,23 @@ class GeneralizedPaperResult(PaperContract):
         risk_result = self.research_risk
         binding = self.admission.binding
         policy = self.proposal.asset_amm_policy
+        scope = self.admission.scoped_evidence
+        selection = self.proposal.scoped_selection
+        if ((selection is None) != (scope is None)
+                or (self.proposal.scoped_scenario is None) != (scope is None)
+                or (scope is not None and (
+                    policy is None or policy.advisory_snapshot_fingerprint is not None
+                    or selection.generation_id != scope.generation.generation_id
+                    or selection.metadata_fingerprint != scope.metadata_fingerprint
+                    or result.metrics.quoted_notional <= 0
+                    or result.metrics.starting_equity != self.proposal.scoped_scenario.capital_quote
+                ))):
+            raise ValueError("PAPER result generation mismatch")
         if binding is not None and (binding.asset_policy_fingerprint != (policy.fingerprint() if policy else None)
                 or (policy is not None and (
                     policy.metadata_fingerprint != binding.metadata_fingerprint
                     or policy.catalog_fingerprint != binding.catalog_fingerprint
+                    or policy.scoped_evidence_fingerprint != binding.scoped_evidence_fingerprint
                     or policy.simulated_reference_price != self.proposal.simulated_reference_price
                     or policy.declared_at > self.admission.evaluated_at
                     or policy.research_risk_fingerprint not in (None, binding.research_risk_fingerprint)
@@ -745,20 +865,24 @@ def _result_fingerprint(binding, proposal, result, research_risk):
 
 
 async def execute_paper(engine, *, proposal, metadata, network, max_age_seconds, expected,
-                        catalog_valid_until=None, catalog_guard=None, risk_source=None, advisory_evidence=None, preflighted=None):
+                        catalog_valid_until=None, catalog_guard=None, risk_source=None, advisory_evidence=None,
+                        preflighted=None, scoped_evidence=None, scoped_guard=None):
     expected = PaperFingerprintBinding.model_validate(expected)
     if expected.catalog_fingerprint is not None and (catalog_guard is None or catalog_valid_until is None):
         raise ValueError("catalog-bound PAPER worker requires captured server generation")
+    if expected.scoped_evidence_fingerprint is not None and (scoped_evidence is None or scoped_guard is None):
+        raise ValueError("scoped PAPER worker requires retained server generation")
     admission, prepared = assess(proposal, metadata, network=network, evaluated_at=datetime.now(timezone.utc),
                                  max_age_seconds=max_age_seconds, expected=expected,
                                  catalog_fingerprint=expected.catalog_fingerprint, catalog_valid_until=catalog_valid_until,
-                                 risk_source=risk_source, advisory_evidence=advisory_evidence, preflighted=preflighted)
+                                 risk_source=risk_source, advisory_evidence=advisory_evidence, preflighted=preflighted,
+                                 scoped_evidence=scoped_evidence)
     if prepared is None:
         raise PaperRejected(admission)
     started_at = datetime.now(timezone.utc)
     policy = proposal.asset_amm_policy
     bound_advisory = advisory_evidence if policy and policy.advisory_snapshot_fingerprint else None
-    rejection = paper_freshness_rejection(admission, started_at, catalog_guard, bound_advisory)
+    rejection = paper_freshness_rejection(admission, started_at, scoped_guard or catalog_guard, bound_advisory)
     if rejection is not None:
         raise PaperRejected(rejection)
     risk_run = PaperRiskRun(admission.risk_model) if admission.risk_model is not None else None
@@ -772,6 +896,8 @@ async def execute_paper(engine, *, proposal, metadata, network, max_age_seconds,
         )
     if proposal.asset_amm_policy is not None and result.strategy_fingerprint != stable_fingerprint(prepared.strategy):
         raise ValueError("PAPER worker strategy fingerprint mismatch")
+    if scoped_evidence is not None and result.metrics.quoted_notional <= 0:
+        raise PaperRejected(decision(proposal.identity, started_at, "NO_EXECUTABLE_QUOTES", profile=admission.profile))
     risk_result = risk_run.evidence() if risk_run is not None else None
     return GeneralizedPaperResult(
         admission=admission, proposal=proposal, result=result,
