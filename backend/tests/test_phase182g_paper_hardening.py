@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
-from threading import Event, enumerate as threads, get_ident
+from threading import Event, current_thread, get_ident
 from time import perf_counter
 
 import pytest
@@ -610,7 +610,7 @@ async def test_preflight_limits_outstanding_work_and_drains_canceled_requests(ap
     original = paper._preflight
 
     def gated_preflight(*args, **kwargs):
-        loop.call_soon_threadsafe(started.put_nowait, get_ident())
+        loop.call_soon_threadsafe(started.put_nowait, current_thread())
         assert release.wait(8)
         original(*args, **kwargs)
 
@@ -620,11 +620,11 @@ async def test_preflight_limits_outstanding_work_and_drains_canceled_requests(ap
              for _ in range(PAPER_PREFLIGHT_LIMIT)]
     shutdown = None
     try:
-        thread_ids = {await asyncio.wait_for(started.get(), 4) for _ in range(PAPER_PREFLIGHT_SLOTS)}
+        preflight_threads = {await asyncio.wait_for(started.get(), 4) for _ in range(PAPER_PREFLIGHT_SLOTS)}
         async with asyncio.timeout(4):
             while len(executor._preflights) < PAPER_PREFLIGHT_LIMIT:
                 await asyncio.sleep(0)
-        assert len(thread_ids) == PAPER_PREFLIGHT_SLOTS and started.empty()
+        assert len(preflight_threads) == PAPER_PREFLIGHT_SLOTS and started.empty()
         tasks[0].cancel()
         with pytest.raises(asyncio.CancelledError):
             await tasks[0]
@@ -649,7 +649,8 @@ async def test_preflight_limits_outstanding_work_and_drains_canceled_requests(ap
         if shutdown is not None:
             await shutdown
     assert len(executor._preflights) == 0
-    assert all(thread.ident not in thread_ids for thread in threads())
+    # A later executor thread can reuse a joined worker's numeric identifier.
+    assert all(not thread.is_alive() for thread in preflight_threads)
     print(f"preflight shutdown drained {PAPER_PREFLIGHT_LIMIT} outstanding slots and {PAPER_PREFLIGHT_SLOTS} threads")
 
 
