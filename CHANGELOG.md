@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased · Phase 21.2
+## Unreleased · Phase 21.2 receipt hardening
+
+- Reconcile coordinated PAPER cancellation timing, full quote and accounting authorization, qualified margin, and supervisory material during offline verification. Version the added evidence for new receipts and retain the reader for the original format. [Entry checkpoint](docs/PHASE21_3_4_ACCEPTANCE.md)
+
+## Phase 21.2 · merged PR #122
 
 - Run a reviewed generalized portfolio in the existing shared PAPER research worker. Coordinate local AMM ladders using actual resting reservations, current allocated equity and declared portfolio exposure limits.
 - Return per-leg and partition financial evidence and retain offline-verifiable receipts in Research History. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_2_ACCEPTANCE.md)
