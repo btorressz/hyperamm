@@ -78,6 +78,8 @@ async def run(*, stress=False):
                 selection = {"generation_id": scope.generation.generation_id,
                              "metadata_fingerprint": record.metadata_fingerprint}
                 report["scopes"].append({"identity": identity, **selection})
+                if stress:
+                    report["scopes"][-1]["observed_at"] = record.metadata.observed_at.isoformat()
                 draft["legs"].append({"identity": identity, "selection": selection, "assumptions": assumptions})
                 draft["allocations"].append({"partition_id": pool, "instrument": identity, "amount": "20000", "unit": quote})
                 draft["partitions"].append(partition(pool, dex, "25000", quote) | {"reservation_capacity": "400"})
@@ -94,8 +96,7 @@ async def run(*, stress=False):
                     if stress:
                         for saved, captured in zip(report["scopes"], preview["legs"], strict=True):
                             assert saved["identity"] == captured["identity"]
-                            saved.update(observed_at=captured["source"]["metadata"]["observed_at"],
-                                         source_fingerprint=captured["source_fingerprint"])
+                            saved["source_fingerprint"] = captured["source_fingerprint"]
                     before = budget.report()["actual_requests"]
                     request = {
                         "config": preview["config"], "expected": preview["binding"], "evaluated_at": preview["evaluated_at"],

@@ -9,6 +9,7 @@ from app.execution.research import PaperExecutionAssumptions
 from app.portfolio_research.generalized_execution import execute_generalized_portfolio
 from app.portfolio_research.generalized_execution_verification import verify_execution
 from app.portfolio_research.generalized_preview import _leg_assessment
+from app.portfolio_research.generalized_stress_agents import summarize_portfolio_agents
 from app.portfolio_research.generalized_stress_finance import summarize_finance
 from app.portfolio_research.generalized_stress_scenarios import (
     GeneralizedPortfolioStressScenario, _transform_frame, partition_multipliers, select_concentration, stress_inputs,
@@ -102,7 +103,11 @@ async def test_each_scenario_runs_and_replays_coordinated_paper(portfolio, kind)
     with pytest.raises(ValueError, match="simulation binding mismatch"):
         verify_execution(stressed, preview, MODELED)
     if kind in {"ORACLE_DEGRADATION", "REFERENCE_SESSION_MISMATCH", "DEX_DOWNTIME"}:
-        assert any(frame.legs[-1].local_risk_state == "HALT" for frame in stressed.frames[3:7])
+        stopped = [frame.legs[-1] for frame in stressed.frames[3:7] if frame.legs[-1].local_risk_state == "HALT"]
+        assert stopped and all(not frame.authorized_quotes for frame in stopped)
+        agents = summarize_portfolio_agents(preview, baseline, stressed)
+        assert agents.advisers[-1].market_eligibility.status == "READY"
+        assert agents.advisers[-1].market_eligibility.can_override_risk is False
     if kind == "FUNDING_STRESS":
         assert any(left.simulation.vault.funding_quote != right.simulation.vault.funding_quote
                    for left, right in zip(baseline.legs, stressed.legs, strict=True))
