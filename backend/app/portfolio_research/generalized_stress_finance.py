@@ -1,9 +1,9 @@
 """Qualified attribution of accepted PAPER ledger and portfolio frame histories."""
 from collections import defaultdict
 from decimal import Decimal, ROUND_FLOOR, localcontext
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, PlainSerializer
 
 from app.accounting.models import AccountingEventType
 from app.accounting.pnl import drawdown
@@ -26,35 +26,47 @@ from .valuation import PortfolioPartitionValue, ReportDecimal, aggregate_partiti
 ONE = Decimal(1)
 
 
+def _canonical_decimal(amount: Decimal) -> str:
+    # A captured balance may carry different trailing zeroes after JSON
+    # round-trip. Numeric evidence has the same identity at either scale.
+    if not amount:
+        return "0"
+    fixed = format(amount, "f")
+    return fixed.rstrip("0").rstrip(".") if "." in fixed else fixed
+
+
+StressDecimal = Annotated[ReportDecimal, PlainSerializer(_canonical_decimal, return_type=str, when_used="json")]
+
+
 class PortfolioCashFlows(Evidence):
-    funding_received: ReportDecimal
-    funding_paid: ReportDecimal
-    net_funding: ReportDecimal
-    maker_fees: ReportDecimal
-    taker_fees: ReportDecimal
-    total_fees: ReportDecimal
+    funding_received: StressDecimal
+    funding_paid: StressDecimal
+    net_funding: StressDecimal
+    maker_fees: StressDecimal
+    taker_fees: StressDecimal
+    total_fees: StressDecimal
 
 
 class PortfolioStressValuation(Evidence):
     status: Literal["COMPLETE", "PARTIAL", "PARTITION_ONLY", "INCOMPARABLE", "UNAVAILABLE"]
-    exact_complete_total: ReportDecimal | None = None
-    exact_valued_subtotal: ReportDecimal | None = None
-    rounding_residual: ReportDecimal | None = None
+    exact_complete_total: StressDecimal | None = None
+    exact_valued_subtotal: StressDecimal | None = None
+    rounding_residual: StressDecimal | None = None
 
 
 class PortfolioFundingAttribution(Evidence):
     timestamp: UtcDatetime
     interval_seconds: int
-    position_base: ReportDecimal
-    mark_paper_quote: ReportDecimal
-    funding_rate: ReportDecimal
-    signed_payment_paper_quote: ReportDecimal
-    signed_payment_partition: ReportDecimal
-    partition_conversion_residual_numerator: ReportDecimal
-    exact_event_reporting_payment: ReportDecimal | None
+    position_base: StressDecimal
+    mark_paper_quote: StressDecimal
+    funding_rate: StressDecimal
+    signed_payment_paper_quote: StressDecimal
+    signed_payment_partition: StressDecimal
+    partition_conversion_residual_numerator: StressDecimal
+    exact_event_reporting_payment: StressDecimal | None
     reporting_reason: str
     conversion_fingerprint: RiskFingerprint | None
-    reporting_multiplier: ReportDecimal
+    reporting_multiplier: StressDecimal
     ledger_sequence: int
     ledger_fingerprint: RiskFingerprint
 
@@ -72,20 +84,20 @@ class PortfolioMarketAttribution(Evidence):
     unit: RiskFinancialUnit
     paper_unit: RiskFinancialUnit
     result_fingerprint: RiskFingerprint
-    allocated_capital: ReportDecimal
+    allocated_capital: StressDecimal
     funding_events: tuple[PortfolioFundingAttribution, ...] = Field(max_length=MAX_LEDGER_ENTRIES_PER_LEG)
     event_paper_quote: PortfolioCashFlows
     event_native: PortfolioCashFlows
     event_time: dict[str, PortfolioStressValuation]
-    closing_fees: ReportDecimal
-    closing_funding: ReportDecimal
-    realized_pnl: ReportDecimal
-    unrealized_pnl: ReportDecimal
-    net_pnl: ReportDecimal
-    ending_equity: ReportDecimal
-    paper_arithmetic_residual: ReportDecimal
-    native_reconciliation_residual: ReportDecimal
-    native_net_conversion_residual_numerator: ReportDecimal
+    closing_fees: StressDecimal
+    closing_funding: StressDecimal
+    realized_pnl: StressDecimal
+    unrealized_pnl: StressDecimal
+    net_pnl: StressDecimal
+    ending_equity: StressDecimal
+    paper_arithmetic_residual: StressDecimal
+    native_reconciliation_residual: StressDecimal
+    native_net_conversion_residual_numerator: StressDecimal
     margin_status: Literal["HYPOTHETICAL", "SOURCE_CONSTRAINED", "UNSUPPORTED_DENOMINATION", "UNAVAILABLE"]
     margin_reason: Literal["POLICY_NOT_DECLARED", "RISK_EXPOSURE_INVALID", "MARGIN_UNIT_UNSUPPORTED"] | None
     margin: ResearchMargin | None
@@ -96,19 +108,19 @@ class PortfolioStressRisk(Evidence):
     decision: Literal["NORMAL", "WARN", "REDUCE", "HALT", "BLOCKED"]
     known_breaches: tuple[str, ...]
     unavailable: tuple[str, ...]
-    capital_utilization: ReportDecimal | None
-    maximum_market_concentration: ReportDecimal | None
-    maximum_dex_concentration: ReportDecimal | None
-    maximum_collateral_concentration: ReportDecimal | None
-    max_drawdown_fraction: ReportDecimal | None
+    capital_utilization: StressDecimal | None
+    maximum_market_concentration: StressDecimal | None
+    maximum_dex_concentration: StressDecimal | None
+    maximum_collateral_concentration: StressDecimal | None
+    max_drawdown_fraction: StressDecimal | None
     scope: Literal["RESEARCH_ASSESSMENT_ONLY"] = "RESEARCH_ASSESSMENT_ONLY"
 
 
 class CollateralValuationObservation(Evidence):
     timestamp: UtcDatetime
-    unshocked_rate_equity: ReportDecimal | None
-    stressed_rate_equity: ReportDecimal | None
-    valuation_effect: ReportDecimal | None
+    unshocked_rate_equity: StressDecimal | None
+    stressed_rate_equity: StressDecimal | None
+    valuation_effect: StressDecimal | None
 
 
 class PortfolioStressFinance(Evidence):
@@ -130,9 +142,9 @@ class PortfolioStressFinance(Evidence):
 
 class PortfolioStressMetric(Evidence):
     metric: str
-    baseline: ReportDecimal | None
-    stressed: ReportDecimal | None
-    difference: ReportDecimal | None
+    baseline: StressDecimal | None
+    stressed: StressDecimal | None
+    difference: StressDecimal | None
     status: Literal["COMPARABLE", "UNAVAILABLE"]
 
 
