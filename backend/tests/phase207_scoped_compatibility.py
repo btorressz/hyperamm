@@ -88,6 +88,8 @@ async def compatibility_fixture(patch, path):
     patch.setattr(SummaryProvider, "__call__", provider_call)
     clock = Clock()
     clock.now = NOW
+    # Discovery TTLs and the fixture's UTC clock advance on the same modeled clock.
+    patch.setattr(discovery, "monotonic", lambda: clock.seconds)
     fixture = ScopedFixture(clock)
     core = market_wire()
     core["universe"][0]["szDecimals"] = 5
