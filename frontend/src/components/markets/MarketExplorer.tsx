@@ -33,7 +33,8 @@ type ExplorerRow = {
   fingerprint: string;
   decision?: MarketUniverseEligibility;
   research: keyof typeof availabilityLabels;
-  tradingState?: string;
+  tradingState?: 'UNKNOWN' | 'DELISTED' | 'HALTED' | 'PAUSED';
+  researchPayoff?: 'LINEAR_HYPOTHETICAL' | 'UNSUPPORTED';
 };
 
 const metadataSources = {
@@ -90,7 +91,7 @@ export function MarketExplorer() {
   const records = useMemo<ExplorerRow[]>(() => {
     if (!researchCatalog) return (marketPage?.records ?? []).map(row => ({
       record: row.metadata, key: marketUniverseKey(row.metadata.identity), fingerprint: row.metadata_fingerprint,
-      research: 'unavailable', tradingState: row.trading_state,
+      research: 'unavailable', tradingState: row.trading_state, researchPayoff: row.research_payoff,
     }));
     if (!catalog?.catalog) return [];
     return catalog.catalog.records.map((record, index) => ({
@@ -122,9 +123,10 @@ export function MarketExplorer() {
   }, [scopedSelectionChanged]);
   const scopedDetail = !researchCatalog && !scoped.restartRequired && !scopedSelectionChanged &&
     scopedSelection?.generation.generation_id === scoped.marketGenerationId ? scopedSelection : undefined;
-  const scopedObservation = useScopedMarketObservation(scopedDetail ? {
+  const observationSelection = scopedDetail ? {
     generation: scopedDetail.generation, metadata: scopedDetail.row.record, metadataFingerprint: scopedDetail.row.fingerprint,
-  } : null, scoped.attempt);
+  } : null;
+  const scopedObservation = useScopedMarketObservation(observationSelection, scoped.attempt);
   const restartRequired = scoped.restartRequired || scopedObservation.restartRequired;
   const retireGeneration = scoped.retireGeneration;
   const retiredGeneration = scopedObservation.restartRequired ? scopedDetail?.generation.generation_id : undefined;
@@ -193,6 +195,21 @@ export function MarketExplorer() {
     window.location.hash = workspaceHref('paper');
   }
 
+  const scopedResearchCandidate = !!observationSelection && !!detail && !restartRequired &&
+    observationSelection.generation.namespace_metadata_complete === true &&
+    detail.record.listed && detail.record.metadata_status === 'EXCHANGE_VERIFIED' &&
+    detail.tradingState === 'UNKNOWN' && detail.researchPayoff !== 'UNSUPPORTED';
+
+  function openScopedResearch() {
+    if (!scopedResearchCandidate || !observationSelection || !detail ||
+        Date.now() >= Date.parse(observationSelection.generation.expires_at)) {
+      setLaunchError(true);
+      return;
+    }
+    launch({ key: detail.key, selection: observationSelection, observation: scopedObservation.result });
+    window.location.hash = workspaceHref('paper');
+  }
+
   const namespacePage = scoped.namespaces.data;
   const inventoryStatus = scoped.inventory.data?.status;
   const marketLoading = !scoped.restartRequired && (scoped.inventory.isFetching || scoped.markets.isFetching);
@@ -208,7 +225,7 @@ export function MarketExplorer() {
     <div className="experienceIntro">
       <div>
         <h1>Market Explorer</h1>
-        <p>Browse Hyperliquid Core and HIP-3 perpetuals. Choose the research catalog to check a market for hypothetical PAPER research.</p>
+        <p>Browse Hyperliquid Core and HIP-3 perpetuals. Open market details to prepare a hypothetical PAPER scenario.</p>
       </div>
       <div className="explorerCardActions">
         <button type="button" disabled={refreshing} onClick={restartDiscovery}>
@@ -320,7 +337,14 @@ export function MarketExplorer() {
           <div><dt>Discovery decision</dt><dd>{detail.decision?.reason.replaceAll('_', ' ').toLowerCase()}</dd></div>
           </>}
         </dl>
-        {!researchCatalog && <ScopedObservedMarketSummary observation={scopedObservation} />}
+        {!researchCatalog && <>
+          <div className="explorerCardActions">
+            <button type="button" className="primary" disabled={!scopedResearchCandidate} onClick={openScopedResearch}>
+              Open Research for {detail.record.source_coin}
+            </button>
+          </div>
+          <ScopedObservedMarketSummary observation={scopedObservation} />
+        </>}
       </section>}
       {filtered.length === 0 && !refreshing &&
         (researchCatalog ? !discovery.isError : marketPage != null && !unavailable && !scoped.restartRequired) && <p>

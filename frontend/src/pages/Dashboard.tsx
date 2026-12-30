@@ -89,7 +89,7 @@ function ProResearchOverview({ t, historical }: { t: TerminalState; historical: 
   const market = catalog?.catalog?.records[recordIndex];
   const decision = catalog?.eligibility[recordIndex];
   const active = !discovery.isError && Date.now() < marketCatalogDeadline(catalog) &&
-    (!handoff || matchesMarketResearchHandoff(catalog, handoff));
+    (!handoff || (!('selection' in handoff) && matchesMarketResearchHandoff(catalog, handoff)));
   const config = t.strategy.config;
   const agents = t.agents;
   return <Panel title="Pro research overview" className="modeOverview">

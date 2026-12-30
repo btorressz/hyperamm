@@ -26,7 +26,7 @@ from app.market_data.live_observations import classify
 from .provider_budget import ProviderWaiters
 from .public_perp_financials import context_binding
 from app.market_data.market_risk_metadata import (
-    MarketFinancialObservation, normalize_financial_metadata, normalize_spot_tokens,
+    MarketFinancialObservation, SpotCollateral, documented_core_units, normalize_financial_metadata, normalize_spot_tokens,
 )
 from app.market_data.market_universe_contracts import (
     MAX_CATALOG_RECORDS,
@@ -48,6 +48,7 @@ from app.market_data.market_universe_scopes import (
     ScopedFinancialMetadata, ScopedMarketLookup, ScopedMarketPage, ScopedMarketRecord,
     decode_cursor, encode_cursor,
 )
+from app.market_data.scoped_paper_evidence import ScopedPaperEvidence, ScopedPaperFailure, ScopedPaperSelection
 from app.simulation.models import stable_fingerprint
 
 log = logging.getLogger(__name__)
@@ -65,6 +66,8 @@ MAX_SCOPED_WAITERS = 48
 MAX_SCOPED_GENERATIONS = 16
 MAX_SCOPED_RECORDS = 3 * MAX_CATALOG_RECORDS
 SCOPED_FAILURE_SECONDS = 5
+SCOPED_FINANCIAL_SECONDS = 6
+SCOPED_FINANCIAL_KEY = ("spotMeta", None)
 
 Availability = Literal["AVAILABLE", "PARTIAL", "STALE", "UNAVAILABLE", "DISABLED"]
 
@@ -114,7 +117,7 @@ class MarketUniverseResponse(MarketUniverseEvidence):
 
 
 class DiscoveryFailure(Exception):
-    def __init__(self, code: ScopedFailure | Literal["METADATA_CHANGED"]):
+    def __init__(self, code: ScopedFailure | ScopedPaperFailure | Literal["METADATA_CHANGED"]):
         super().__init__(code)
         self.code = code
 
@@ -385,8 +388,27 @@ def _trading_state(row, listed):
     return "UNKNOWN"
 
 
+def _research_payoff(row):
+    # The Info perpetual model supports linear synthetic exposure. Explicit
+    # conflicting payoff or contract-scale evidence cannot be mapped to it.
+    if any(key in row and row[key] is not False for key in ("isInverse", "isQuanto", "isNonlinear", "isNonLinear")):
+        return "UNSUPPORTED"
+    if any(key in row and row[key] not in ("linear", "LINEAR") for key in ("payoffType", "payoffModel")):
+        return "UNSUPPORTED"
+    if "contractType" in row and row["contractType"] not in ("linear", "LINEAR", "perpetual", "PERPETUAL"):
+        return "UNSUPPORTED"
+    multiplier = row.get("contractMultiplier", 1)
+    if type(multiplier) not in (int, str) or multiplier not in (1, "1"):
+        return "UNSUPPORTED"
+    return "LINEAR_HYPOTHETICAL"
+
+
 def _scope_metadata(raw, *, network, dex, observed_at):
     records = normalize_metadata(raw, network=network, dex=dex, observed_at=observed_at)
+    return _describe_scoped_metadata(raw, records)
+
+
+def _describe_scoped_metadata(raw, records):
     observed = normalize_financial_metadata(raw, records, None)
     entries = {
         item.identity.instrument_name: ScopedMarketRecord(
@@ -398,6 +420,7 @@ def _scope_metadata(raw, *, network, dex, observed_at):
                 margin=item.margin, margin_status=item.margin_status,
             ),
             trading_state=_trading_state(raw["universe"][item.metadata.universe_index], item.metadata.listed),
+            research_payoff=_research_payoff(raw["universe"][item.metadata.universe_index]),
         )
         for item in observed
     }
@@ -405,6 +428,7 @@ def _scope_metadata(raw, *, network, dex, observed_at):
         "version": SCOPED_SCHEMA_VERSION,
         "records": {
             name: (item.metadata.model_dump(exclude={"observed_at"}), item.financial, item.trading_state)
+            + ((item.research_payoff,) if item.research_payoff == "UNSUPPORTED" else ())
             for name, item in entries.items()
         },
     })
@@ -449,7 +473,9 @@ class NamespaceGeneration:
     entries: Mapping[str, ScopedMarketRecord]
     expires: float
     error: FailureCode | None = None
+    inventory: NamespaceInventoryRecord | None = None
     retired: Event = field(default_factory=Event, compare=False, repr=False)
+    research_retired: Event = field(default_factory=Event, compare=False, repr=False)
 
     @cached_property
     def records(self):
@@ -461,6 +487,12 @@ class ScopedAcquisition:
     task: asyncio.Task
     deadline: float
     waiters: ProviderWaiters
+
+
+@dataclass(frozen=True)
+class ScopedSpotCapture:
+    tokens: Mapping[int, SpotCollateral]
+    expires: float
 
 
 @dataclass(frozen=True)
@@ -532,6 +564,7 @@ class MarketUniverseDiscovery:
         self._scoped_acquisitions: dict[tuple[str | None, str | None], ScopedAcquisition] = {}
         self._scoped_records = 0
         self._scoped_waiters = 0
+        self._scoped_spot: ScopedSpotCapture | None = None
         self._legacy_started_at = None
         self._legacy_lost_scope_evidence = False
 
@@ -570,6 +603,10 @@ class MarketUniverseDiscovery:
             return Refresh("UNAVAILABLE", inventory=MetadataCheck(status="FAILED", error=_failure_code(exc))), None
 
         inventory = MetadataCheck(status="REFRESHED", observed_at=observed_at)
+        for scoped in self._scoped_generations.values():
+            source = scoped.generation
+            if source.dex not in dexes and source.observed_at is not None and source.observed_at <= observed_at:
+                scoped.research_retired.set()
         checks: dict[str, NamespaceCheck] = {}
         records: list[MarketUniverseMetadata] = []
         targets = iter(dexes)
@@ -595,6 +632,7 @@ class MarketUniverseDiscovery:
                     if code == "CATALOG_CAPACITY":
                         over_capacity = True
                     continue
+                self._retire_scoped_for_legacy_metadata(dex, observed_at, raw, rows)
                 if len(records) + len(rows) > MAX_CATALOG_RECORDS:
                     over_capacity = True
                 else:
@@ -799,6 +837,16 @@ class MarketUniverseDiscovery:
             snapshot.retired.set()
             self._expires = 0.0
 
+    def _retire_scoped_for_legacy_metadata(self, dex, observed_at, raw, records):
+        scopes = tuple(scope for scope in self._scoped_generations.values()
+                       if scope.generation.dex == dex and self._active(scope) and scope.error is None
+                       and scope.generation.observed_at < observed_at)
+        if scopes:
+            _, fingerprint = _describe_scoped_metadata(raw, records)
+            for scope in scopes:
+                if scope.generation.source_fingerprint != fingerprint:
+                    scope.research_retired.set()
+
     def _scope_lifetime(self, observed_at, error=None, inventory=None):
         now = self._clock()
         if observed_at is not None and observed_at > now:
@@ -994,10 +1042,24 @@ class MarketUniverseDiscovery:
             inventory_complete=parent is not None and parent.inventory_complete,
             namespace_metadata_complete=error is None, records_complete=error is None,
         )
-        snapshot = NamespaceGeneration(evidence, MappingProxyType(entries), expires, error)
+        snapshot = NamespaceGeneration(evidence, MappingProxyType(entries), expires, error,
+                                       inventory.entries[dex] if inventory is not None else None)
+        # A worker can check its captured object without traversing mutable
+        # maps while other requests publish or evict generations.
+        for other in self._scoped_generations.values():
+            if other.generation.dex != dex:
+                continue
+            if self._scope_receipt(other.generation) > self._scope_receipt(evidence):
+                snapshot.retired.set()
+            else:
+                other.retired.set()
         key = (evidence.inventory_generation_id, dex)
         previous_key = self._scoped_generations.pop(key, None)
         if previous_key is not None:
+            if snapshot.retired.is_set() and self._active(previous_key):
+                self._scoped_generations[key] = previous_key
+                return "GENERATION_EXPIRED"
+            previous_key.retired.set()
             self._note_scope_eviction(previous_key)
             self._scoped_records -= len(previous_key.entries)
         self._scoped_generations[key] = snapshot
@@ -1005,6 +1067,7 @@ class MarketUniverseDiscovery:
         while (len(self._scoped_generations) > MAX_SCOPED_GENERATIONS
                or self._scoped_records > MAX_SCOPED_RECORDS):
             _, evicted = self._scoped_generations.popitem(last=False)
+            evicted.retired.set()
             self._note_scope_eviction(evicted)
             self._scoped_records -= len(evicted.entries)
         self._retire_conflicting_catalog()
@@ -1159,6 +1222,118 @@ class MarketUniverseDiscovery:
             legacy.retired.set()
             self._expires = 0.0
 
+    async def _capture_scoped_spot(self, deadline, waiters):
+        tokens, observed_at = await self._get_metadata(
+            "spotMeta", "", deadline, waiters,
+            lambda raw, at: normalize_spot_tokens(raw, network=self.network, observed_at=at),
+        )
+        _, _, expires = self._scope_lifetime(observed_at)
+        self._scoped_spot = ScopedSpotCapture(MappingProxyType(tokens), expires)
+        return self._scoped_spot
+
+    def paper_evaluated_at(self) -> datetime:
+        return self._clock()
+
+    async def scoped_paper_evidence(
+        self, identity: MarketInstrumentIdentity, selection: ScopedPaperSelection, *, resolve_collateral: bool = False,
+    ) -> tuple[ScopedPaperEvidence, Callable[[], bool]]:
+        """Resolve evidence for one market, independently of the legacy catalog."""
+        scope = self.scoped_namespace_evidence(identity.network, identity.dex, selection.generation_id)
+        generation = scope.generation
+        record = scope.entries.get(identity.instrument_name)
+        if record is None or record.metadata.identity != identity:
+            raise DiscoveryFailure("IDENTITY_MISMATCH")
+        if record.metadata_fingerprint != selection.metadata_fingerprint:
+            raise DiscoveryFailure("METADATA_CHANGED")
+        self.scoped_namespace_evidence(identity.network, identity.dex, selection.generation_id, record)
+        if scope.research_retired.is_set():
+            raise DiscoveryFailure("METADATA_CHANGED")
+        if not record.metadata.listed:
+            raise DiscoveryFailure("MARKET_DELISTED")
+        if record.trading_state in {"HALTED", "PAUSED"}:
+            raise DiscoveryFailure("MARKET_HALTED" if record.trading_state == "HALTED" else "MARKET_PAUSED")
+        if record.research_payoff == "UNSUPPORTED":
+            raise DiscoveryFailure("UNSUPPORTED_INSTRUMENT_PAYOFF")
+        if record.metadata.sz_decimals is None:
+            raise DiscoveryFailure("PRECISION_UNSUPPORTED")
+        if generation.lifecycle != "ACTIVE" or not generation.namespace_metadata_complete:
+            raise DiscoveryFailure("UNSUPPORTED_METADATA")
+
+        metadata, financial = record.metadata, record.financial
+        index = financial.collateral_token_index
+        spot = None
+        if resolve_collateral and index is not None:
+            spot = self._scoped_spot
+            if spot is None or monotonic() >= spot.expires:
+                started = monotonic()
+                spot = await self._scoped_acquire(
+                    SCOPED_FINANCIAL_KEY, self._capture_scoped_spot,
+                    min(scope.expires, started + min(self._refresh_timeout, SCOPED_FINANCIAL_SECONDS)),
+                )
+                if not self._active(scope):
+                    raise DiscoveryFailure("GENERATION_EXPIRED")
+                if scope.research_retired.is_set():
+                    raise DiscoveryFailure("METADATA_CHANGED")
+                if isinstance(spot, str):
+                    raise DiscoveryFailure(spot)
+            elif self._budget is not None:
+                self._budget.cache_hit("discovery")
+
+        collateral = spot.tokens.get(index) if spot is not None else None
+        if collateral is not None:
+            collateral_status, issues = "SOURCE_OBSERVED", ()
+        elif index is not None:
+            collateral_status, issues = (("UNAVAILABLE", ("TOKEN_METADATA_UNAVAILABLE",)) if spot is None
+                                          else ("UNSUPPORTED", ("TOKEN_UNRESOLVED",)))
+        elif financial.collateral_status == "UNSUPPORTED":
+            collateral_status, issues = "UNSUPPORTED", ("COLLATERAL_INVALID",)
+        else:
+            collateral_status, issues = "UNAVAILABLE", ("COLLATERAL_MISSING",)
+        observation = MarketFinancialObservation(
+            metadata=metadata, metadata_fingerprint=record.metadata_fingerprint,
+            collateral_token_index=index, collateral=collateral, collateral_status=collateral_status,
+            collateral_source="HYPERLIQUID_INFO_SPOT_META" if collateral is not None else None,
+            margin=financial.margin, margin_status=financial.margin_status, issues=issues,
+            documented_units=documented_core_units(metadata, collateral),
+        )
+        valid_until = min(generation.expires_at, observation.valid_until(self._cache_seconds))
+        key = (generation.inventory_generation_id, generation.dex)
+
+        def current():
+            now = self._clock()
+            if (self._scope_error(identity.network) is not None or self._scoped_generations.get(key) is not scope
+                    or not self._active(scope) or scope.research_retired.is_set() or now >= valid_until
+                    or (collateral is not None and collateral.observed_at > now)
+                    or (spot is not None and (self._scoped_spot is not spot or monotonic() >= spot.expires))):
+                return False
+            inventory = self._inventory
+            if scope.inventory is not None and (
+                not self._active(inventory) or inventory.generation is None
+                or inventory.generation.generation_id != generation.inventory_generation_id
+                or inventory.entries.get(identity.dex) != scope.inventory
+            ):
+                return False
+            legacy = self._snapshot
+            if collateral is not None and legacy is not None and not legacy.retired.is_set():
+                source = legacy.financial.get(identity.stable_key)
+                newer = source.collateral if source is not None else None
+                if (newer is not None and newer.observed_at > collateral.observed_at
+                        and (newer.token_id, newer.symbol, newer.canonical, newer.index)
+                        != (collateral.token_id, collateral.symbol, collateral.canonical, collateral.index)):
+                    return False
+            return True
+
+        if not current():
+            raise DiscoveryFailure("GENERATION_EXPIRED")
+        try:
+            evidence = ScopedPaperEvidence(
+                generation=generation, inventory=scope.inventory, record=record,
+                financial=observation, max_age_seconds=self._cache_seconds, valid_until=valid_until,
+            )
+        except ValueError:
+            raise DiscoveryFailure("UNSUPPORTED_METADATA") from None
+        return evidence, current
+
     def retained_catalog(self) -> MarketUniverseResponse | None:
         """Expose an already qualified legacy view without triggering discovery."""
         snapshot = self._snapshot
@@ -1226,6 +1401,7 @@ class MarketUniverseDiscovery:
             pending.waiters.retire()
         if self._snapshot is not None:
             self._snapshot.retired.set()
+        self._scoped_spot = None
         if self._close_task is None:
             self._close_task = asyncio.create_task(self._drain(), name="market-universe-shutdown")
         await asyncio.shield(self._close_task)

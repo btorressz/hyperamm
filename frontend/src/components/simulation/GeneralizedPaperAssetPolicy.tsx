@@ -1,8 +1,10 @@
 import { assetDecimalFields, assetFamilies, assetModels } from '../../types/assetAmm';
 import type { AssetAmmResearchControls, AssetControlInputs, AssetDecimalField, AssetFamily } from '../../types/assetAmm';
-import type { GeneralizedPaperResult } from '../../types/generalizedPaper';
+import { scopedPaperVersion } from '../../types/generalizedPaper';
+import type { GeneralizedPaperResult, HypotheticalEconomics, ScopedPaperScenario, ScopedPreset } from '../../types/generalizedPaper';
 import type { MarketUniverseMetadata } from '../../types/marketUniverse';
 import { assetDecimalKeys } from '../../utils/assetAmm';
+import { boundedRiskInput } from '../../utils/marketRisk';
 import { accountingValue } from '../../utils/researchEvidence';
 
 export interface AssetDraft {
@@ -15,13 +17,14 @@ export const initialAssetDraft: AssetDraft = { family: 'UNKNOWN', minimum: '100'
 const primaryFields = ['max_distance_bps', 'base_order_size', 'total_liquidity'] as const;
 const advancedFields = assetDecimalKeys.filter(key => !primaryFields.some(primary => primary === key));
 
-export function PaperAssetConfiguration({ draft, defaults, record, loading, error, advisory, onChange, onRemoveAdvisory }: {
+export function PaperAssetConfiguration({ draft, defaults, record, loading, error, advisory, scoped, onChange, onRemoveAdvisory }: {
   draft: AssetDraft;
   defaults?: AssetAmmResearchControls;
   record?: MarketUniverseMetadata;
   loading: boolean;
   error: string;
   advisory?: string;
+  scoped?: boolean;
   onChange: (next: AssetDraft) => void;
   onRemoveAdvisory: () => void;
 }) {
@@ -47,7 +50,7 @@ export function PaperAssetConfiguration({ draft, defaults, record, loading, erro
       </label>
       <label>AMM model
         <select value={control('amm_model')} onChange={e => update('amm_model', e.target.value)}>
-          <option value="" disabled>Server default</option>
+          {!scoped && <option value="" disabled>Server default</option>}
           {Object.entries(assetModels).map(([model, label]) => <option key={model} value={model}>{label}</option>)}
         </select>
       </label>
@@ -61,14 +64,67 @@ export function PaperAssetConfiguration({ draft, defaults, record, loading, erro
     <details>
       <summary>Advanced AMM Research Settings</summary>
       <div className="researchFilters">{advancedFields.map(key => input(key, assetDecimalFields[key][0]))}</div>
-      <button type="button" disabled={!Object.keys(draft.overrides).length}
-        onClick={() => onChange({ ...draft, overrides: {} })}>Restore server AMM defaults</button>
+      {!scoped && <button type="button" disabled={!Object.keys(draft.overrides).length}
+        onClick={() => onChange({ ...draft, overrides: {} })}>Restore server AMM defaults</button>}
     </details>
     {loading && <p role="status">Loading asset AMM defaults…</p>}
     {error && <p role="alert">{error}</p>}
     {advisory && <p>Attached advisory evidence <code>{advisory}</code>{' '}
       <button type="button" onClick={onRemoveAdvisory}>Remove advisory reference</button>
     </p>}
+  </fieldset>;
+}
+
+export const initialScopedDraft = {
+  capital: '100000', depth: '18000', movement: '1', levels: '5', fundingRate: '0', fundingInterval: '', makerFee: '0', takerFee: '0',
+};
+
+export function presetScenarioInputs(preset: ScopedPreset): typeof initialScopedDraft {
+  const { scoped_scenario: scenario, economics } = preset;
+  return { capital: scenario.capital_quote, depth: preset.synthetic_top_depth_quote,
+    movement: scenario.movement_multiplier, levels: String(scenario.book_levels_per_side), fundingRate: scenario.funding_rate,
+    fundingInterval: economics.funding_interval_seconds?.toString() ?? '', makerFee: economics.maker_fee_bps, takerFee: economics.taker_fee_bps };
+}
+
+export function scopedScenarioInputs(draft: typeof initialScopedDraft): {
+  scoped_scenario: ScopedPaperScenario; synthetic_top_depth_quote: string; economics: HypotheticalEconomics;
+} {
+  const { capital, depth, movement, levels, fundingRate, fundingInterval, makerFee, takerFee } = draft;
+  if (!/^[1-5]$/.test(levels) || (fundingInterval && !/^(?:[1-9]|[1-9][0-9]|1[01][0-9]|120)$/.test(fundingInterval)))
+    throw new Error('Enter 1–5 synthetic levels per side and, if enabled, a funding interval of 1–120 seconds.');
+  const input = (value: string, min: string, max: string, name: string, positive = false) => {
+    try { return boundedRiskInput(value, min, max, positive); }
+    catch { throw new Error(`Check the exact decimal and supported range for ${name}.`); }
+  };
+  const rate = input(fundingRate, '-0.01', '0.01', 'funding rate');
+  if (!fundingInterval && rate !== '0') throw new Error('Choose the interval for the declared funding rate.');
+  return {
+    scoped_scenario: { version: scopedPaperVersion, capital_quote: input(capital, '0', '100000000', 'capital', true),
+      movement_multiplier: input(movement, '0', '3', 'movement multiplier', true), book_levels_per_side: Number(levels),
+      funding_rate: rate },
+    synthetic_top_depth_quote: input(depth, '0', '100000000', 'synthetic depth', true),
+    economics: { model: 'HYPOTHETICAL_LINEAR', maker_fee_bps: input(makerFee, '0', '100', 'maker fee'),
+      taker_fee_bps: input(takerFee, '0', '100', 'taker fee'), funding_interval_seconds: fundingInterval ? Number(fundingInterval) : null },
+  };
+}
+
+export function PaperScopedScenario({ draft, onChange }: {
+  draft: typeof initialScopedDraft; onChange: (draft: typeof initialScopedDraft) => void;
+}) {
+  const fields = {
+    capital: 'Starting capital (hypothetical quote units)', depth: 'Synthetic top depth (hypothetical quote units)',
+    movement: 'Synthetic price-movement multiplier', levels: 'Synthetic book levels per side',
+    makerFee: 'Hypothetical maker fee (bps)', takerFee: 'Hypothetical taker fee (bps)',
+    fundingRate: 'Hypothetical funding rate per interval (fraction)', fundingInterval: 'Funding interval (seconds, blank to disable)',
+  };
+  return <fieldset className="paperRiskFieldset">
+    <legend>Hypothetical scenario assumptions</legend>
+    <div className="researchFilters">{Object.entries(fields).map(([key, label]) => {
+      const name = key as keyof typeof draft;
+      return <label key={name}>{label}<input value={draft[name]} maxLength={32}
+        inputMode={name === 'levels' || name === 'fundingInterval' ? 'numeric' : 'decimal'}
+        onChange={e => onChange({ ...draft, [name]: e.target.value })} /></label>;
+    })}</div>
   </fieldset>;
 }
 

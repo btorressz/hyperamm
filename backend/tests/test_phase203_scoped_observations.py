@@ -38,6 +38,7 @@ class ScopedFixture:
         app.state.market_summary_observations = self.owner
         app.state.simulation_executor = self.executor
         app.state.runtime = SimpleNamespace(config=StrategyConfig(market="BTC"))
+        self.app = app
         self.client = AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
     async def market(self, dex="", name="BTC"):
@@ -94,7 +95,7 @@ async def test_mixed_core_and_hip3_bind_to_upstream_positions_and_never_acquire_
     assert a["capability"]["readiness"]["collateral"] == "UNRESOLVED"
     assert a["capability"]["readiness"]["reference_units"] == "PROVIDER_DENOMINATION_ONLY"
     assert c["capability"]["readiness"]["trading_state"] == "UNKNOWN"
-    assert c["capability"]["decisions"]["PAPER_ELIGIBLE"]["reason"] == "AUTHORITATIVE_CATALOG_REQUIRED"
+    assert c["capability"]["decisions"]["PAPER_ELIGIBLE"]["reason"] == "SCENARIO_REQUIRED"
     assert c["capability"]["decisions"]["OPERATIONAL_ELIGIBLE"]["reason"] == "NATIVE_CONFIGURATION_SEPARATE"
     assert b["capability"]["decisions"]["PAPER_ELIGIBLE"]["reason"] == "DELISTED"
     assert set(scoped.provider.calls[len(before):]) == {("metaAndAssetCtxs", "xyz"), ("metaAndAssetCtxs", "")}

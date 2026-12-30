@@ -10,7 +10,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import BeforeValidator, ConfigDict, Field, StrictInt, field_validator, model_serializer, model_validator
 
 from app.accounting.config import bounded_exact_decimal
 from app.amm.models import AmmModel
@@ -99,6 +99,7 @@ class AssetAmmResearchPolicy(AssetAmmEvidence):
     simulated_reference_price: ExactResearchDecimal = Field(gt=0, le=10_000_000)
     declared_at: UtcDatetime
     catalog_fingerprint: RiskFingerprint | None = None
+    scoped_evidence_fingerprint: RiskFingerprint | None = None
     research_risk_fingerprint: RiskFingerprint | None = None
     advisory_snapshot_fingerprint: RiskFingerprint | None = None
     reference_provenance: Literal["USER_SUPPLIED_SYNTHETIC"] = "USER_SUPPLIED_SYNTHETIC"
@@ -120,6 +121,8 @@ class AssetAmmResearchPolicy(AssetAmmEvidence):
 
     @model_validator(mode="after")
     def bind_evidence(self):
+        if self.catalog_fingerprint is not None and self.scoped_evidence_fingerprint is not None:
+            raise ValueError("asset policy must use one research binding")
         if self.metadata_fingerprint != self.metadata.fingerprint():
             raise ValueError("asset-aware policy metadata fingerprint mismatch")
         if (self.hypothetical_accounting_unit.network != self.metadata.identity.network
@@ -128,6 +131,13 @@ class AssetAmmResearchPolicy(AssetAmmEvidence):
         if self.metadata.observed_at is not None and self.metadata.observed_at > self.declared_at:
             raise ValueError("research policy cannot predate observed metadata")
         return self
+
+    @model_serializer(mode="wrap")
+    def serialize_policy(self, serialize):
+        payload = serialize(self)
+        if self.scoped_evidence_fingerprint is None:
+            payload.pop("scoped_evidence_fingerprint", None)
+        return payload
 
     @property
     def identity(self) -> MarketInstrumentIdentity:

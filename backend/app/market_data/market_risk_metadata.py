@@ -148,7 +148,7 @@ class MarketFinancialObservation(SourceEvidence):
                 raise ValueError("invalid collateral observation binding")
         elif self.collateral_source is not None or self.collateral_status == "SOURCE_OBSERVED":
             raise ValueError("missing collateral observation")
-        if self.documented_units is not None and self.documented_units != _documented_core_units(self.metadata, self.collateral):
+        if self.documented_units is not None and self.documented_units != documented_core_units(self.metadata, self.collateral):
             raise ValueError("invalid documented unit binding")
         if self.margin_status == "SOURCE_OBSERVED" and (not self.margin.tiers or self.margin.mode == "UNKNOWN"):
             raise ValueError("missing margin observation")
@@ -263,7 +263,7 @@ def _normalize_policy(row, tables):
     return ObservedMarginPolicy(**fields), mode_issue, "MARGIN_TABLE_MISSING"
 
 
-def _documented_core_units(record, collateral):
+def documented_core_units(record, collateral):
     identity = record.identity
     # The published Core crypto-perp specification distinguishes USDT oracle
     # denomination from USDC P&L. Bind only the native markets reviewed here.
@@ -304,7 +304,7 @@ def normalize_financial_metadata(raw, records, spot_tokens):
         yield MarketFinancialObservation(
             metadata=record, metadata_fingerprint=record.fingerprint(),
             collateral_token_index=index, collateral=collateral,
-            documented_units=_documented_core_units(record, collateral),
+            documented_units=documented_core_units(record, collateral),
             collateral_source="HYPERLIQUID_INFO_SPOT_META" if collateral is not None else None,
             collateral_status=collateral_status, margin=margin, margin_status=margin_status,
             issues=tuple(issue for issue in (collateral_issue, mode_issue, tier_issue,

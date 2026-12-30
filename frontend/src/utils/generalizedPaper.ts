@@ -1,15 +1,19 @@
-import type { GeneralizedPaperResult, PaperAdmission, PaperBinding, PaperProposal, PaperReason } from '../types/generalizedPaper';
-import { paperEvidenceBoundary, paperProfileVersion, paperReasons } from '../types/generalizedPaper';
+import type { GeneralizedPaperResult, PaperAdmission, PaperBinding, PaperProposal, PaperReason, ScopedPaperEvidence,
+  ScopedPaperProfile, ScopedPaperScenario, ScopedPreset, ScopedPresetRequest } from '../types/generalizedPaper';
+import { paperEvidenceBoundary, paperProfileVersion, paperReasons, presetVersion, scopedPaperVersion } from '../types/generalizedPaper';
+import type { MarketUniverseIdentity, ScopedObservationSelection } from '../types/marketUniverse';
 import { checkedMarketUniverseIdentity, marketUniverseKey, marketUniverseTimestamp } from './marketUniverse';
 import { exactDecimal } from './orderView';
-import { canonicalResearchJson } from './researchFingerprint';
+import { canonicalResearchJson, researchFingerprint } from './researchFingerprint';
+import { checkedAssetControls } from './assetAmm';
 import {
-  checkedFinancialObservation, checkedPaperRiskResult, checkedResearchModel, checkResearchAuthority,
-  checkRiskSettings, checkSourceStatus,
+  boundedRiskInput, checkedFinancialObservation, checkedPaperFinancialView, checkedPaperRiskResult, checkedResearchModel,
+  checkResearchAuthority, checkRiskSettings, checkSourceStatus,
 } from './marketRisk';
 
 const maxFrames = 120;
 export const paperResponseByteLimit = 2_000_000;
+export const scopedPaperProfileByteLimit = 32_768;
 
 const object = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -42,7 +46,91 @@ function sameEconomics(value: unknown, expected: PaperProposal['economics']) {
 }
 
 function matchesIdentity(value: unknown, proposal: PaperProposal) {
-  return marketUniverseKey(checkedMarketUniverseIdentity(value, proposal.identity.network)) === marketUniverseKey(proposal.identity);
+  return sameIdentity(value, proposal.identity);
+}
+
+function sameIdentity(value: unknown, identity: MarketUniverseIdentity) {
+  return marketUniverseKey(checkedMarketUniverseIdentity(value, identity.network)) === marketUniverseKey(identity);
+}
+
+export function scopedPaperSelection(selected: ScopedObservationSelection) {
+  return { generation_id: selected.generation.generation_id, metadata_fingerprint: selected.metadataFingerprint };
+}
+
+function checkedScopedEvidence(value: unknown, identity: MarketUniverseIdentity,
+    expected: NonNullable<PaperProposal['scoped_selection']>): ScopedPaperEvidence {
+  if (!object(value) || value.schema_version !== scopedPaperVersion || !object(value.generation) ||
+      !object(value.record) || !object(value.record.metadata) || !integer(value.max_age_seconds, 1, 86400)) malformed();
+  const { generation, record, max_age_seconds } = value;
+  const metadata = record.metadata as ScopedPaperEvidence['record']['metadata'];
+  const createdAt = marketUniverseTimestamp(generation.created_at);
+  const expiresAt = marketUniverseTimestamp(generation.expires_at);
+  const validUntil = marketUniverseTimestamp(value.valid_until);
+  const observedAt = marketUniverseTimestamp(metadata.observed_at);
+  if (!/^[a-f0-9]{32}$/.test(expected.generation_id) || !digest(expected.metadata_fingerprint) ||
+      generation.generation_id !== expected.generation_id || !digest(generation.source_fingerprint) ||
+      generation.schema_version !== 'phase2001-v1' || generation.scope !== 'NAMESPACE_METADATA' ||
+      generation.lifecycle !== 'ACTIVE' || generation.network !== identity.network || generation.dex !== identity.dex ||
+      generation.observed_at !== metadata.observed_at || observedAt > createdAt || createdAt >= validUntil ||
+      validUntil > expiresAt || validUntil - observedAt > BigInt(max_age_seconds) * 1_000_000n ||
+      record.metadata_fingerprint !== expected.metadata_fingerprint || record.trading_state !== 'UNKNOWN' ||
+      record.research_payoff !== 'LINEAR_HYPOTHETICAL' || !sameIdentity(metadata.identity, identity) ||
+      metadata.metadata_status !== 'EXCHANGE_VERIFIED' || metadata.listed !== true) malformed();
+  checkResearchAuthority(value);
+  checkedFinancialObservation(value.financial, metadata, expected.metadata_fingerprint);
+  return value as unknown as ScopedPaperEvidence;
+}
+
+export async function checkedScopedPaperProfile(value: unknown, selection: ScopedObservationSelection): Promise<ScopedPaperProfile> {
+  if (!object(value) || value.read_only !== true || value.authority !== 'NONE' || value.execution_eligible !== false ||
+      typeof value.scoped_evidence_fingerprint !== 'string' || !digest(value.scoped_evidence_fingerprint) || !object(value.capability)) malformed();
+  const evidence = checkedScopedEvidence(value.evidence, selection.metadata.identity, scopedPaperSelection(selection));
+  const capability = value.capability;
+  const { decisions, readiness } = capability;
+  if (!object(decisions) || !object(readiness)) malformed();
+  const { record, generation } = evidence;
+  const { PAPER_ELIGIBLE: paper, OPERATIONAL_ELIGIBLE: operational, VENUE_ACCEPTED: venue } = decisions;
+  if (canonicalResearchJson(record.metadata) !== canonicalResearchJson(selection.metadata) ||
+      canonicalResearchJson(generation) !== canonicalResearchJson(selection.generation) ||
+      capability.metadata_fingerprint !== record.metadata_fingerprint || capability.generation_id !== generation.generation_id ||
+      !sameIdentity(capability.identity, record.metadata.identity) || !object(paper) || paper.status === 'ELIGIBLE' ||
+      !object(operational) || operational.status !== 'RESTRICTED' || !object(venue) || venue.status !== 'RESTRICTED' ||
+      readiness.execution_authorization !== 'RESTRICTED' ||
+      await researchFingerprint(evidence) !== value.scoped_evidence_fingerprint) malformed();
+  const financial = checkedPaperFinancialView({
+    evaluated_at: value.evaluated_at, valid_until: evidence.valid_until, status: value.risk_source_status,
+    observation: evidence.financial, source_fingerprint: value.financial_source_fingerprint,
+    source_constraint_reason: value.source_constraint_reason, source_margin_modes: value.source_margin_modes,
+  }, { ...record, max_age_seconds: evidence.max_age_seconds });
+  return { evidence, capability: capability as unknown as ScopedPaperProfile['capability'], financial,
+    scoped_evidence_fingerprint: value.scoped_evidence_fingerprint };
+}
+
+export function checkedScopedPaperScenario(value: unknown): ScopedPaperScenario {
+  if (!object(value) || value.version !== scopedPaperVersion || !integer(value.book_levels_per_side, 1, 5)) malformed();
+  boundedRiskInput(decimal(value.capital_quote), '0', '100000000', true);
+  boundedRiskInput(decimal(value.movement_multiplier), '0', '3', true);
+  boundedRiskInput(decimal(value.funding_rate), '-0.01', '0.01');
+  return value as unknown as ScopedPaperScenario;
+}
+
+export function checkedScopedPreset(value: unknown, request: ScopedPresetRequest): ScopedPreset {
+  if (!object(value) || value.version !== presetVersion || value.authority !== 'NONE' || value.read_only !== true ||
+      !object(value.classification) || value.classification.family !== request.family ||
+      value.classification.provenance !== 'OPERATOR_DECLARED_RESEARCH' ||
+      value.classification.exchange_class_verified !== false || value.classification.tradability_verified !== false ||
+      typeof value.scenario !== 'string' || !/^[A-Z_]{1,48}$/.test(value.scenario) ||
+      typeof value.assumption_description !== 'string' || value.assumption_description.length > 400 ||
+      !object(value.economics) || value.economics.model !== 'HYPOTHETICAL_LINEAR' ||
+      (value.economics.funding_interval_seconds !== null && !integer(value.economics.funding_interval_seconds, 1, 86400))) malformed();
+  checkResearchAuthority(value);
+  const controls = checkedAssetControls(value.controls);
+  const assumptions = checkedScopedPaperScenario(value.scoped_scenario);
+  if (controls.amm_model !== request.amm_model || !sameDecimal(assumptions.capital_quote, request.capital_quote)) malformed();
+  boundedRiskInput(decimal(value.synthetic_top_depth_quote), '0', '100000000', true);
+  decimal(value.economics.maker_fee_bps);
+  decimal(value.economics.taker_fee_bps);
+  return value as unknown as ScopedPreset;
 }
 
 function matchesResearchBoundary(value: unknown) {
@@ -109,12 +197,22 @@ export function checkedPaperAdmission(value: unknown, proposal: PaperProposal, p
       if (metadata.metadata_status !== 'EXCHANGE_VERIFIED' || metadata.listed !== true ||
           discovered !== evaluated || discovery.discovery_eligible !== true || observed > evaluated || evaluated >= expires || expires - observed > 86_400_000_000n ||
           !object(binding) || binding.metadata_fingerprint !== profile.metadata_fingerprint ||
-          binding.profile_fingerprint !== profile.profile_fingerprint || !digest(binding.configuration_fingerprint) ||
-          !digest(binding.catalog_fingerprint)) malformed();
+          binding.profile_fingerprint !== profile.profile_fingerprint || !digest(binding.configuration_fingerprint)) malformed();
       checkResearchAuthority(binding);
+      if (proposal.scoped_selection) {
+        const scoped = checkedScopedEvidence(value.scoped_evidence, proposal.identity, proposal.scoped_selection);
+        if (!proposal.scoped_scenario || !proposal.asset_amm_policy || binding.binding_version !== scopedPaperVersion ||
+            binding.catalog_fingerprint !== null || proposal.asset_amm_policy.advisory_snapshot_fingerprint !== null ||
+            !digest(binding.scoped_evidence_fingerprint) || binding.scoped_evidence_fingerprint !== profile.scoped_evidence_fingerprint ||
+            canonicalResearchJson(scoped.record.metadata) !== canonicalResearchJson(metadata) ||
+            evaluated < marketUniverseTimestamp(scoped.generation.created_at) || expires > marketUniverseTimestamp(scoped.valid_until)) malformed();
+      } else if (!digest(binding.catalog_fingerprint) || binding.binding_version !== undefined ||
+          binding.scoped_evidence_fingerprint !== undefined || profile.scoped_evidence_fingerprint !== undefined ||
+          value.scoped_evidence !== undefined) malformed();
       const policy = proposal.asset_amm_policy;
       if (policy ? !digest(policyFingerprint) || binding.asset_policy_fingerprint !== policyFingerprint ||
           binding.catalog_fingerprint !== policy.catalog_fingerprint ||
+          binding.scoped_evidence_fingerprint !== policy.scoped_evidence_fingerprint ||
           binding.metadata_fingerprint !== policy.metadata_fingerprint ||
           canonicalResearchJson(metadata) !== canonicalResearchJson(policy.metadata) ||
           evaluated < marketUniverseTimestamp(policy.declared_at) ||
@@ -140,7 +238,9 @@ export function checkedPaperAdmission(value: unknown, proposal: PaperProposal, p
   if (eligible ? profile === null : value.valid_until !== null || binding !== null) malformed();
   if (!eligible) {
     if (value.risk_model !== undefined || (!proposal.research_risk &&
-        (value.risk_source_status !== undefined || value.risk_source !== undefined || reason.startsWith('RISK_')))) malformed();
+        (value.risk_source_status !== undefined || value.risk_source !== undefined ||
+          (reason.startsWith('RISK_') && !(proposal.scoped_selection &&
+            ['RISK_CAPITAL_INSUFFICIENT', 'RISK_EXPOSURE_INVALID'].includes(reason)))))) malformed();
     if (value.risk_source_status !== undefined) checkSourceStatus(value.risk_source_status);
     if (value.risk_source !== undefined) {
       if (!object(profile) || !object(profile.metadata) || typeof profile.metadata_fingerprint !== 'string' ||
@@ -154,8 +254,15 @@ export function checkedPaperAdmission(value: unknown, proposal: PaperProposal, p
 
 export function paperAdmissionHttpStatus(admission: PaperAdmission): number {
   if (admission.status === 'ELIGIBLE') return 200;
+  if (admission.reason === 'PAPER_WORKER_BUSY') return 429;
+  if (admission.reason === 'SCOPED_GENERATION_STALE') return 409;
   if (admission.status === 'UNAVAILABLE') return 503;
   return admission.reason.endsWith('_FINGERPRINT_MISMATCH') ? 409 : 422;
+}
+
+export async function verifyScopedPaperAdmission(admission: PaperAdmission): Promise<void> {
+  if (admission.status === 'ELIGIBLE' && admission.scoped_evidence &&
+      await researchFingerprint(admission.scoped_evidence) !== admission.binding.scoped_evidence_fingerprint) malformed();
 }
 
 export function paperAdmissionIsCurrent(admission: PaperAdmission | null, now = Date.now()): boolean {
@@ -173,6 +280,8 @@ export function checkedPaperResult(
   if (admission.status !== 'ELIGIBLE' || admission.binding.profile_fingerprint !== expected.profile_fingerprint ||
       admission.binding.metadata_fingerprint !== expected.metadata_fingerprint ||
       admission.binding.catalog_fingerprint !== expected.catalog_fingerprint ||
+      admission.binding.binding_version !== expected.binding_version ||
+      admission.binding.scoped_evidence_fingerprint !== expected.scoped_evidence_fingerprint ||
       admission.binding.asset_policy_fingerprint !== expected.asset_policy_fingerprint ||
       admission.binding.research_risk_fingerprint !== expected.research_risk_fingerprint ||
       admission.binding.configuration_fingerprint !== expected.configuration_fingerprint) malformed();
@@ -188,6 +297,15 @@ export function checkedPaperResult(
       !sameDecimal(captured.synthetic_top_depth_quote, proposal.synthetic_top_depth_quote ?? '18000') ||
       !sameEconomics(captured.economics, proposal.economics)) malformed();
   checkResearchAuthority(captured);
+  if (proposal.scoped_selection ? canonicalResearchJson(captured.scoped_selection) !== canonicalResearchJson(proposal.scoped_selection) :
+      captured.scoped_selection !== undefined) malformed();
+  if (proposal.scoped_scenario) {
+    const scenario = checkedScopedPaperScenario(captured.scoped_scenario);
+    if (!sameDecimal(scenario.capital_quote, proposal.scoped_scenario.capital_quote) ||
+        !sameDecimal(scenario.movement_multiplier, proposal.scoped_scenario.movement_multiplier) ||
+        !sameDecimal(scenario.funding_rate, proposal.scoped_scenario.funding_rate) ||
+        scenario.book_levels_per_side !== proposal.scoped_scenario.book_levels_per_side) malformed();
+  } else if (captured.scoped_scenario !== undefined) malformed();
   if (proposal.asset_amm_policy ? !object(captured.asset_amm_policy) ||
       canonicalResearchJson(captured.asset_amm_policy) !== canonicalResearchJson(proposal.asset_amm_policy) :
     captured.asset_amm_policy !== undefined) malformed();

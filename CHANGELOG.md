@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 20.2 and 20.3
+## Unreleased · Phase 20.4 and 20.5
+
+- Open Generalized PAPER from a qualified Core or HIP-3 selection and validate the selected scope through preflight and worker start.
+- Add editable hypothetical asset-family presets for both existing AMMs and retain accepted scoped evidence in the research journal. [Architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_4_5_ACCEPTANCE.md)
+
+## Phase 20.2 and 20.3 · merged PR #117
 
 - Show independent capability decisions, field-level public context quality and indicative selected top-of-book in scoped Market Explorer Details. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
 

@@ -87,6 +87,7 @@ class ScopedMarketRecord(ScopedEvidence):
     financial: ScopedFinancialMetadata
     trading_state: TradingState
     changes: tuple[MetadataChange, ...] = ()
+    research_payoff: Literal["LINEAR_HYPOTHETICAL", "UNSUPPORTED"] = "LINEAR_HYPOTHETICAL"
 
 
 class ScopedResponse(ScopedEvidence):

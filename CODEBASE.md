@@ -4,6 +4,8 @@ Phase 20.0 and 20.1 reuse `MarketUniverseDiscovery` for both authoritative resea
 
 Phase 20.2 and 20.3 derive current capability decisions in `market_capabilities.py`. The same `MarketSummaryObservations` owner supports authoritative-catalog summaries and separately versioned scoped contexts and books. The existing Explorer Details panel uses the scoped POST for the selected market. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
 
+Phase 20.4 and 20.5 add the selected-market evidence contract in `market_data/scoped_paper_evidence.py` and editable research defaults in `simulation/asset_presets.py`. `market_universe_discovery.py` resolves the scope and `api/market_universe.py` passes it to the existing generalized PAPER admission and worker. `recovery/receipts.py` validates accepted scoped inputs offline. [Scoped PAPER architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md)
+
 Phase 19.4 adds local maintenance through `app.recovery` and a redacted `GET /api/v1/recovery/status`. Backup holds the original directory leases in research, venue, historical order. Immutable readers share the existing schema, event-chain and historical-vault validators. Phase 19.5 checks overlapping roots before opening active stores. Read-only review can reopen staged evidence after an original volume is lost. The health API reports review mode independently of the storage scan, and the terminal uses it to present restored evidence and emergency Kill. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md)
 
 ## Phase 19.1 implementation map

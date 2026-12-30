@@ -52,9 +52,9 @@ class CoordinatedSimulationExecutor:
         preflighted = inputs.pop("preflighted", None) if operation == "run_generalized_paper" else None
         inputs = deepcopy(inputs)
         process_id, session_id = self.identity()
-        # The worker's generation check is process-local. Its immutable
-        # catalog fingerprint is already part of the captured request binding.
-        fingerprint_inputs = ({key: value for key, value in inputs.items() if key != "catalog_guard"}
+        # Generation guards are process-local. The captured request already binds
+        # the immutable source fingerprints.
+        fingerprint_inputs = ({key: value for key, value in inputs.items() if key not in {"catalog_guard", "scoped_guard"}}
                               if operation == "run_generalized_paper" else inputs)
         request_digest = digest({"operation": operation, "inputs": fingerprint_inputs,
                                  "engine_version": SIMULATION_ENGINE_VERSION})
