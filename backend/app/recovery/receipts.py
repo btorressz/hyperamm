@@ -63,6 +63,11 @@ def capture(operation, inputs):
     if operation == "run_generalized_paper":
         keys = {"proposal", "expected", "network", "catalog_valid_until", "max_age_seconds"}
         require(inputs["metadata"].fingerprint() == inputs["expected"].metadata_fingerprint)
+        if scope := inputs.get("scoped_evidence"):
+            require(inputs["expected"].scoped_evidence_fingerprint == scope.fingerprint()
+                    and inputs["metadata"] == scope.metadata
+                    and inputs["max_age_seconds"] == scope.max_age_seconds
+                    and inputs["network"] == scope.generation.network)
     elif operation in TYPED:
         keys = {"request", "strategy", "agents", "risk", "market_profile"}
     else:
@@ -225,6 +230,10 @@ def identities(op, data, body):
         require(value.admission.binding == binding and value.proposal == parse(PaperProposal, data["proposal"])
                 and value.admission.identity.network == data["network"]
                 and len(value.model_dump_json().encode()) <= MAX_RESPONSE_BYTES)
+        if scope := value.admission.scoped_evidence:
+            require(set(data) == {"proposal", "expected", "network", "max_age_seconds"}
+                    and scope.max_age_seconds == data["max_age_seconds"]
+                    and scope.fingerprint() == binding.scoped_evidence_fingerprint)
         return value.result_fingerprint, binding.metadata_fingerprint, binding.catalog_fingerprint
     if op not in TYPED:
         return *check_native(op, data, body), None

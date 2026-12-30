@@ -6,6 +6,7 @@ import logging
 from contextvars import ContextVar
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from threading import Lock
 from typing import Any, get_args
 from uuid import uuid4
@@ -76,6 +77,13 @@ class SimulationExecutor:
     async def execute(self, operation: str, **inputs):
         if operation not in RESEARCH_OPERATIONS:
             raise ValueError("unknown research operation")
+        scope = inputs.get("scoped_evidence") if operation == "run_generalized_paper" else None
+        if scope is not None:
+            from .generalized_market_profiles import PaperRejected, decision
+            now = datetime.now(timezone.utc)
+            guard = inputs.get("scoped_guard")
+            if guard is None or now >= scope.valid_until or not guard():
+                raise PaperRejected(decision(scope.metadata.identity, now, "SCOPED_GENERATION_STALE"))
         with self._lock:
             if self._closed:
                 raise ResearchBusyError("Phase 10 research worker is shutting down")
