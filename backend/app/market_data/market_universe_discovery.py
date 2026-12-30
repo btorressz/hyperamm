@@ -1303,6 +1303,7 @@ class MarketUniverseDiscovery:
 
     async def scoped_paper_evidence(
         self, identity: MarketInstrumentIdentity, selection: ScopedPaperSelection, *, resolve_collateral: bool = False,
+        allow_collateral_acquisition: bool = True,
     ) -> tuple[ScopedPaperEvidence, Callable[[], bool]]:
         """Resolve evidence for one market, independently of the legacy catalog."""
         scope = self.scoped_namespace_evidence(identity.network, identity.dex, selection.generation_id)
@@ -1332,6 +1333,8 @@ class MarketUniverseDiscovery:
         if resolve_collateral and index is not None:
             spot = self._scoped_spot
             if spot is None or monotonic() >= spot.expires:
+                if not allow_collateral_acquisition:
+                    raise DiscoveryFailure("GENERATION_EXPIRED")
                 started = monotonic()
                 spot = await self._scoped_acquire(
                     SCOPED_FINANCIAL_KEY, self._capture_scoped_spot,

@@ -2,6 +2,8 @@ import type { RecoveryReport } from "../components/settings/RecoveryStatus";
 import { checkedMarketSummaries, checkedScopedObservations, checkedScopedObservationCohort,
   marketSummariesByteLimit, scopedObservationCohortSize, type MarketSummaryScope } from '../utils/marketSummaries';
 import type {PortfolioDraft,Preview,TerminalRequest,TerminalResult} from '../types/portfolioResearch';
+import type { GeneralizedPortfolioDraft } from '../types/generalizedPortfolio';
+import { checkedGeneralizedPortfolioPreview, generalizedPortfolioByteLimit } from '../utils/generalizedPortfolio';
 import type {
   MarketResearchComparisonRequest, MarketResearchComparisonResult,
   StrategyState,
@@ -366,6 +368,25 @@ export const api = {
     return checkedFinancialEvidence(await readHistoricalJson(response, 16_384), selection);
   },
   portfolioPreview:(body:PortfolioDraft,signal?:AbortSignal)=>portfolioRequest<Preview>('preview',body,signal),
+  generalizedPortfolioPreview: async (body: GeneralizedPortfolioDraft, signal?: AbortSignal) => {
+    const response = await fetch(API + '/portfolio-research/generalized/preview', {
+      method: 'POST', body: JSON.stringify(body), signal, cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      const guidance: Record<number, string> = {
+        403: 'Preview is unavailable during read-only recovery.',
+        409: 'Market evidence changed or expired. Refresh the selections.',
+        413: 'Preview exceeds its size limit.',
+        422: 'Check instrument selections, scenario settings, units and allocations.',
+        429: 'Preview capacity is busy. Try again shortly.',
+        504: 'Market evidence timed out.',
+      };
+      throw new Error(guidance[response.status] ?? 'Generalized portfolio preview is unavailable.');
+    }
+    return checkedGeneralizedPortfolioPreview(await readHistoricalJson(response, generalizedPortfolioByteLimit), body);
+  },
   portfolioTerminal:(body:TerminalRequest,signal?:AbortSignal)=>portfolioRequest<TerminalResult>('terminal',body,signal),
   scenarioHistoricalComparison: async(body:ScenarioHistoricalRequest,signal?:AbortSignal):Promise<ScenarioHistoricalResponse> =>
     checkedComparisonResponse(await historicalRequest('/research-comparison/scenario-historical',

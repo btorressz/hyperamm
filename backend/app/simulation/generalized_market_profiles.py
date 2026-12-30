@@ -39,7 +39,7 @@ from app.strategy.quote_engine import QuoteEngine
 from .config import SimulationConfig
 from .market_profiles import GeneralizedPrecisionError, round_level, validate_price
 from .models import Fingerprint, SimulationDataset, SimulationResult, stable_fingerprint
-from .scenarios import ScenarioName, generate_scenario
+from .scenarios import DEFAULT_START, ScenarioName, generate_scenario
 from .scoped_scenario import ScopedScenarioAssumptions
 
 PROFILE_VERSION = "phase182-v1"
@@ -436,7 +436,7 @@ def baseline_strategy(market: str, precision: int, reference: Decimal, minimum_o
     )
 
 
-def _build_scenario(proposal, profile):
+def _build_scenario(proposal, profile, *, start_at=DEFAULT_START, interval_seconds=1):
     precision, reference = profile.sz_decimals, profile.simulated_reference_price
     scoped = proposal.scoped_scenario
     if scoped is None:
@@ -480,7 +480,8 @@ def _build_scenario(proposal, profile):
         ),
     )
     dataset = generate_scenario(proposal.scenario, frames=proposal.frames, market=profile.market,
-                                generalized_profile=profile, scoped_assumptions=scoped)
+                                generalized_profile=profile, scoped_assumptions=scoped,
+                                start_time=start_at, interval_seconds=interval_seconds)
     return PreparedScenario(dataset, strategy, AgentConfig(), risk, simulation)
 
 
@@ -552,7 +553,8 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
                        catalog_fingerprint: str | None = None, catalog_valid_until: datetime | None = None,
                        risk_source: MarketFinancialObservation | None = None,
                        advisory_evidence: tuple[AdvisorySnapshot, datetime] | None = None,
-                       scoped_evidence: ScopedPaperEvidence | None = None):
+                       scoped_evidence: ScopedPaperEvidence | None = None,
+                       scenario_start_at: datetime = DEFAULT_START, scenario_interval_seconds: int = 1):
     """Validate captured inputs before spending capacity compiling a scenario."""
 
     proposal = PaperProposal.model_validate(proposal)
@@ -659,11 +661,12 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
     if expected is not None and expected.asset_policy_fingerprint != policy_fingerprint:
         return reject("ASSET_POLICY_FINGERPRINT_MISMATCH")
     interval = proposal.economics.funding_interval_seconds
-    if proposal.scenario in FUNDING_SCENARIOS and (interval is None or interval >= proposal.frames):
+    funding_within_window = interval is not None and interval <= (proposal.frames - 1) * scenario_interval_seconds
+    if proposal.scenario in FUNDING_SCENARIOS and not funding_within_window:
         return reject("FUNDING_MODEL_UNSUPPORTED")
     if proposal.scoped_scenario is not None:
         rate = proposal.scoped_scenario.funding_rate
-        if ((rate != 0 and (interval is None or interval >= proposal.frames))
+        if ((rate != 0 and not funding_within_window)
                 or (proposal.scenario == ScenarioName.POSITIVE_FUNDING_STRESS and rate <= 0)
                 or (proposal.scenario == ScenarioName.NEGATIVE_FUNDING_STRESS and rate >= 0)):
             return reject("FUNDING_MODEL_UNSUPPORTED")
@@ -679,7 +682,7 @@ def prepare_assessment(proposal: PaperProposal, metadata: MarketUniverseMetadata
             return reject("PRICE_UNREPRESENTABLE")
     return PaperAssessment(proposal, profile, evaluated_at, valid_until, expected,
                            catalog_fingerprint, risk_model, risk_fingerprint, policy_fingerprint, risk_evidence,
-                           scoped_evidence)
+                           scoped_evidence, scenario_start_at, scenario_interval_seconds)
 
 
 @dataclass(frozen=True)
@@ -695,6 +698,8 @@ class PaperAssessment:
     policy_fingerprint: str | None
     risk_evidence: dict
     scoped_evidence: ScopedPaperEvidence | None = None
+    scenario_start_at: datetime = DEFAULT_START
+    scenario_interval_seconds: int = 1
 
     def compile(self, catalog_guard, advisory_evidence, clock):
         rejection = paper_freshness_rejection(
@@ -704,9 +709,38 @@ class PaperAssessment:
             return rejection, None
         return self.finish()
 
-    def finish(self, preflighted: PreparedScenario | None = None):
+    def _build_inputs(self) -> PreparedScenario:
+        return _build_scenario(self.proposal, self.profile, start_at=self.scenario_start_at,
+                               interval_seconds=self.scenario_interval_seconds)
+
+    def _input_binding(self, prepared: PreparedScenario) -> PaperFingerprintBinding:
         from . import version
 
+        profile = self.profile
+        return PaperFingerprintBinding(
+            metadata_fingerprint=profile.metadata_fingerprint, profile_fingerprint=profile.profile_fingerprint,
+            catalog_fingerprint=self.catalog_fingerprint, research_risk_fingerprint=self.risk_fingerprint,
+            asset_policy_fingerprint=self.policy_fingerprint,
+            binding_version=SCOPED_BINDING_VERSION if self.scoped_evidence is not None else None,
+            scoped_evidence_fingerprint=profile.scoped_evidence_fingerprint,
+            configuration_fingerprint=stable_fingerprint({
+                "profile_fingerprint": profile.profile_fingerprint, "proposal": self.proposal,
+                **({"scoped_evidence_fingerprint": profile.scoped_evidence_fingerprint}
+                   if self.scoped_evidence is not None else {"catalog_fingerprint": self.catalog_fingerprint}),
+                "engine_version": version.SIMULATION_ENGINE_VERSION, "dataset": prepared.dataset.fingerprint,
+                "strategy": prepared.strategy, "agents": prepared.agents, "risk": prepared.risk,
+                "simulation": prepared.simulation,
+                **({"research_risk_fingerprint": self.risk_fingerprint} if self.risk_fingerprint is not None else {}),
+                **({"asset_policy_fingerprint": self.policy_fingerprint} if self.policy_fingerprint is not None else {}),
+            }),
+        )
+
+    def configuration_binding(self) -> PaperFingerprintBinding:
+        """Reconstruct the deterministic input binding without checking quote feasibility."""
+        with localcontext(DECIMAL_CONTEXT):
+            return self._input_binding(self._build_inputs())
+
+    def finish(self, preflighted: PreparedScenario | None = None):
         def reject(reason):
             return decision(self.proposal.identity, self.evaluated_at, reason,
                             profile=self.profile, **self.risk_evidence), None
@@ -714,24 +748,8 @@ class PaperAssessment:
         proposal, profile = self.proposal, self.profile
         with localcontext(DECIMAL_CONTEXT):
             try:
-                prepared = preflighted if preflighted is not None else _build_scenario(proposal, profile)
-                binding = PaperFingerprintBinding(
-                    metadata_fingerprint=profile.metadata_fingerprint, profile_fingerprint=profile.profile_fingerprint,
-                    catalog_fingerprint=self.catalog_fingerprint, research_risk_fingerprint=self.risk_fingerprint,
-                    asset_policy_fingerprint=self.policy_fingerprint,
-                    binding_version=SCOPED_BINDING_VERSION if self.scoped_evidence is not None else None,
-                    scoped_evidence_fingerprint=profile.scoped_evidence_fingerprint,
-                    configuration_fingerprint=stable_fingerprint({
-                        "profile_fingerprint": profile.profile_fingerprint, "proposal": proposal,
-                        **({"scoped_evidence_fingerprint": profile.scoped_evidence_fingerprint}
-                           if self.scoped_evidence is not None else {"catalog_fingerprint": self.catalog_fingerprint}),
-                        "engine_version": version.SIMULATION_ENGINE_VERSION, "dataset": prepared.dataset.fingerprint,
-                        "strategy": prepared.strategy, "agents": prepared.agents, "risk": prepared.risk,
-                        "simulation": prepared.simulation,
-                        **({"research_risk_fingerprint": self.risk_fingerprint} if self.risk_fingerprint is not None else {}),
-                        **({"asset_policy_fingerprint": self.policy_fingerprint} if self.policy_fingerprint is not None else {}),
-                    }),
-                )
+                prepared = preflighted if preflighted is not None else self._build_inputs()
+                binding = self._input_binding(prepared)
                 if self.expected is not None and self.expected != binding:
                     return reject("CONFIGURATION_FINGERPRINT_MISMATCH")
                 if preflighted is None:

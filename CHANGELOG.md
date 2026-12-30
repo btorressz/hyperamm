@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 20.7
+## Unreleased · Phase 21.0 and 21.1
+
+- Add a local preview for up to eight qualified perpetuals with independently bound namespace evidence, a deterministic hypothetical clock and explicit per-leg AMM settings.
+- Reconcile capital within independent partitions and support hypothetical reservations and reporting valuations through exact, unit-aware accounting. [Architecture](docs/PHASE21_PORTFOLIO_AND_RISK_MODEL.md) · [Acceptance](docs/PHASE21_0_1_ACCEPTANCE.md)
+
+## Phase 20.7 · merged PR #120
 
 - Record bounded public Mainnet and Testnet coverage through production adapters and explicit local PAPER scenarios. Add independent scoped numerical, authority and restart checks. [Coverage matrix](docs/PHASE20_PERP_COVERAGE_MATRIX.md) · [Final acceptance](docs/PHASE20_MARKET_ACCEPTANCE.md)
 

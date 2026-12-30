@@ -7,6 +7,11 @@ from .models import (MarketAccountingEvidence, MarketObservationClock,
     PortfolioMarketReceipt, PortfolioTemporalReport, sealed)
 
 
+def modeled_frame_time(start_at, index, interval_seconds=1):
+    """Return the timestamp for a zero-based modeled frame."""
+    return start_at + timedelta(seconds=index * interval_seconds)
+
+
 def observation_clocks(receipts, evidence):
     receipts = tuple(PortfolioMarketReceipt.model_validate(r) for r in receipts)
     evidence = tuple(MarketAccountingEvidence.model_validate(e) for e in evidence)
@@ -38,10 +43,10 @@ def observation_clocks(receipts, evidence):
         # retained suffixes. Equal terminal timestamps alone are insufficient.
         valid = (len(points) == expected and all(
             p.sequence == n - len(points) + i + 1 and
-            p.timestamp == DEFAULT_START + timedelta(seconds=p.sequence - 1)
+            p.timestamp == modeled_frame_time(DEFAULT_START, p.sequence - 1)
             for i, p in enumerate(points)))
         end = r.market_assumptions.representative_frame_timestamp
-        valid = valid and end == DEFAULT_START + timedelta(seconds=n - 1)
+        valid = valid and end == modeled_frame_time(DEFAULT_START, n - 1)
         clocks.append(sealed(MarketObservationClock, market=r.market,
             market_receipt_fingerprint=r.receipt_fingerprint,
             native_evidence_fingerprint=e.evidence_fingerprint,

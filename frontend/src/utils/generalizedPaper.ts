@@ -57,7 +57,7 @@ export function scopedPaperSelection(selected: ScopedObservationSelection) {
   return { generation_id: selected.generation.generation_id, metadata_fingerprint: selected.metadataFingerprint };
 }
 
-function checkedScopedEvidence(value: unknown, identity: MarketUniverseIdentity,
+export function checkedScopedEvidence(value: unknown, identity: MarketUniverseIdentity,
     expected: NonNullable<PaperProposal['scoped_selection']>): ScopedPaperEvidence {
   if (!object(value) || value.schema_version !== scopedPaperVersion || !object(value.generation) ||
       !object(value.record) || !object(value.record.metadata) || !integer(value.max_age_seconds, 1, 86400)) malformed();

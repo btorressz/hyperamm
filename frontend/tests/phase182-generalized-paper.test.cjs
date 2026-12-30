@@ -189,10 +189,48 @@ test('scoped admission binds the selected generation and historical evidence ind
   dec.profile.scoped_evidence_fingerprint = scoped_evidence_fingerprint;
   assert.equal(checkedPaperAdmission(dec, scoped, policyHash), dec);
   await verifyScopedPaperAdmission(dec);
+
+  const { checkedGeneralizedPortfolioPreview } = load('utils/generalizedPortfolio.js');
+  const portfolioLeg = { identity: metadata.identity, selection: scoped.scoped_selection,
+    assumptions: { controls: policy.controls } };
+  const draft = { portfolio_id: 'portfolio-fixture', network: 'MAINNET', legs: [portfolioLeg],
+    partitions: [{}], clock: { frame_count: 12 } };
+  const binding = Object.fromEntries(['configuration', 'preview', 'partition', 'allocation', 'financial_units',
+    'valuation', 'scenario_clock', 'risk'].map(key => [key + '_fingerprint', 'a'.repeat(64)]));
+  const portfolio = {
+    contract_version: 'phase21-portfolio-research-v1', authority: 'NONE', read_only: true,
+    scope: 'HYPOTHETICAL_PORTFOLIO_CONFIGURATION_ONLY', execution_eligible: false,
+    source_authenticated: false, exchange_atomic_synchronization: false,
+    config: { ...draft, contract_version: 'phase21-portfolio-research-v1',
+      clock: { frame_count: 12, interval_seconds: 1 } },
+    evaluated_at: observed_at, valid_until, accounting: [{}], financial_bindings: [{}], initial_capital: {},
+    legs: [{ identity: metadata.identity, source: dec.scoped_evidence,
+      source_fingerprint: scoped_evidence_fingerprint, valid_until }],
+    binding: { ...binding, leg_configuration_fingerprints: ['a'.repeat(64)],
+      leg_source_fingerprints: [scoped_evidence_fingerprint] },
+  };
+  assert.equal(await checkedGeneralizedPortfolioPreview(portfolio, draft), portfolio);
+  await assert.rejects(checkedGeneralizedPortfolioPreview({ ...portfolio, execution_eligible: true }, draft),
+    /Invalid generalized portfolio preview/);
+  await assert.rejects(checkedGeneralizedPortfolioPreview({ ...portfolio, valid_until: observed_at }, draft),
+    /Invalid generalized portfolio preview/);
   const otherGeneration = { ...scoped, scoped_selection: { ...scoped.scoped_selection, generation_id: 'f'.repeat(32) } };
   assert.throws(() => checkedPaperAdmission(dec, otherGeneration, policyHash), /Invalid or unsupported/);
   dec.scoped_evidence.generation.source_fingerprint = 'b'.repeat(64);
   await assert.rejects(verifyScopedPaperAdmission(dec), /Invalid or unsupported/);
+  await assert.rejects(checkedGeneralizedPortfolioPreview(portfolio, draft), /Invalid generalized portfolio preview/);
+});
+
+test('generalized portfolio preview forwards cancellation and sanitizes errors', async t => {
+  const controller = new AbortController();
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/v1/portfolio-research/generalized/preview');
+    assert.equal(init.signal, controller.signal);
+    assert.equal(init.cache, 'no-store');
+    return new Response(JSON.stringify({ detail: 'private trace' }), { status: 409 });
+  });
+  await assert.rejects(api.generalizedPortfolioPreview({}, controller.signal),
+    error => error.message === 'Market evidence changed or expired. Refresh the selections.');
 });
 
 test('scoped retirement, worker capacity and quote exhaustion retain their specific HTTP decisions', () => {
