@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import TypeAdapter
 
-from app.simulation.executor import ResearchBusyError, RESEARCH_OPERATIONS
+from app.simulation.executor import BOUND_PORTFOLIO_OPERATIONS, ResearchBusyError, RESEARCH_OPERATIONS
 from app.simulation.version import SIMULATION_ENGINE_VERSION
 from .redis import InfrastructureUnavailable
 
@@ -51,7 +51,7 @@ class CoordinatedSimulationExecutor:
             raise ResearchBusyError("Phase 10 research worker is shutting down")
         preflighted = inputs.pop("preflighted", None) if operation == "run_generalized_paper" else None
         portfolio_inputs = {}
-        if operation == "run_generalized_portfolio":
+        if operation in BOUND_PORTFOLIO_OPERATIONS:
             guard = inputs.pop("portfolio_guard")
             guard()
             portfolio_inputs = {"portfolio_guard": guard, "prepared_portfolio": inputs.pop("prepared_portfolio")}

@@ -3,10 +3,14 @@ import { api } from '../../api/client';
 import { assetModels } from '../../types/assetAmm';
 import { portfolioLegStatuses } from '../../types/generalizedPortfolio';
 import type { GeneralizedPortfolioExecutionResult, GeneralizedPortfolioPreview, PortfolioValuation } from '../../types/generalizedPortfolio';
+import { generalizedStressVersion } from '../../types/generalizedPortfolioStress';
+import type { GeneralizedPortfolioStressResult, GeneralizedPortfolioStressScenario } from '../../types/generalizedPortfolioStress';
 import { generalizedPortfolioRequestByteLimit, generalizedPortfolioRunRequest, parseGeneralizedPortfolioDraft } from '../../utils/generalizedPortfolio';
 import { marketUniverseKey } from '../../utils/marketUniverse';
 import { exactDecimal } from '../../utils/orderView';
+import { researchPaperDefaults } from '../../utils/replayEvidence';
 import { Metrics, Panel, StatusBanner } from '../TerminalPrimitives';
+import { GeneralizedStressForm, GeneralizedStressSummary } from './GeneralizedPortfolioStress';
 
 const words = (value: string) => value.toLowerCase().replaceAll('_', ' ');
 const unitName = (symbol: string) => symbol === 'HYPOTHETICAL_QUOTE' ? 'PAPER quote units' : symbol;
@@ -83,7 +87,8 @@ export function GeneralizedPortfolioResearch() {
   const [text, setText] = useState('');
   const [preview, setPreview] = useState<GeneralizedPortfolioPreview>();
   const [completed, setCompleted] = useState<{result: GeneralizedPortfolioExecutionResult; jobId?: string}>();
-  const [pending, setPending] = useState<'preview' | 'run'>();
+  const [stress, setStress] = useState<{result: GeneralizedPortfolioStressResult; jobId?: string}>();
+  const [pending, setPending] = useState<'preview' | 'run' | 'stress'>();
   const [message, setMessage] = useState('');
   const abort = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => abort.current?.abort(), []);
@@ -94,17 +99,25 @@ export function GeneralizedPortfolioResearch() {
   }, [preview]);
   const prepared = generalizedPortfolioRunRequest(preview);
 
-  async function submit(mode: 'preview' | 'run') {
-    const request = mode === 'run' ? generalizedPortfolioRunRequest(preview) : undefined;
-    if (abort.current || (mode === 'run' && !request)) return;
+  async function submit(mode: 'preview' | 'run' | 'stress', scenario?: GeneralizedPortfolioStressScenario, cancelLatency = 0) {
+    const request = mode !== 'preview' ? generalizedPortfolioRunRequest(preview) : undefined;
+    if (abort.current || (mode !== 'preview' && !request)) return;
     const controller = new AbortController();
     abort.current = controller;
     setPending(mode);
     setCompleted(undefined);
+    setStress(undefined);
     setMessage('');
     if (!request) setPreview(undefined);
     try {
-      if (request) {
+      if (request && scenario) {
+        const portfolio = scenario.scenario_type === 'DEX_DOWNTIME'
+          ? {...request, execution_assumptions: {...researchPaperDefaults(), mode: 'MODELED_CROSSING' as const,
+            cancel_latency_ms: cancelLatency, depth_sensitive: true}}
+          : request;
+        const evidence = await api.generalizedPortfolioStress({contract_version: generalizedStressVersion, portfolio, scenario}, controller.signal);
+        if (!controller.signal.aborted) setStress(evidence);
+      } else if (request) {
         const evidence = await api.generalizedPortfolioRun(request, controller.signal);
         if (!controller.signal.aborted) setCompleted(evidence);
       } else {
@@ -113,7 +126,7 @@ export function GeneralizedPortfolioResearch() {
       }
     } catch (error) {
       if (controller.signal.aborted) return;
-      setPreview(undefined);
+      if (mode !== 'stress') setPreview(undefined);
       setMessage(error instanceof TypeError ? 'Local research connection is unavailable.' :
         error instanceof Error ? error.message : 'Generalized portfolio research is unavailable.');
     } finally {
@@ -129,7 +142,7 @@ export function GeneralizedPortfolioResearch() {
     <div className="portfolioActions stack">
       <label>Generalized portfolio configuration JSON
         <textarea rows={6} value={text} maxLength={generalizedPortfolioRequestByteLimit} disabled={!!pending}
-          onChange={e => {setText(e.target.value); setPreview(undefined); setCompleted(undefined); setMessage('');}}/>
+          onChange={e => {setText(e.target.value); setPreview(undefined); setCompleted(undefined); setStress(undefined); setMessage('');}}/>
       </label>
       <div className="actions">
         <button type="button" disabled={!!pending || !text.trim()} onClick={() => void submit('preview')}>
@@ -141,14 +154,19 @@ export function GeneralizedPortfolioResearch() {
         {pending && <button type="button" onClick={() => {
           abort.current?.abort(); abort.current = undefined;
           setPending(undefined); setPreview(undefined);
-          setMessage(pending === 'run' ? 'Stopped waiting. An admitted job can continue in Research History.' : 'Stopped waiting.');
+          setMessage(pending !== 'preview' ? 'Stopped waiting. An admitted job can continue in Research History.' : 'Stopped waiting.');
         }}>Stop waiting</button>}
       </div>
       <p role="status">{pending === 'run' ? 'Coordinated PAPER simulation in progress.' :
+        pending === 'stress' ? 'Coordinated baseline and stress simulations in progress.' :
         pending ? 'Validating selected markets and capital assumptions.' : completed ? 'Coordinated PAPER simulation completed.' :
+        stress ? 'Baseline and stress simulations completed.' :
         prepared ? `Configuration prepared until ${preview?.valid_until}.` : 'Validate the configuration before running.'}</p>
       {message && <StatusBanner>{message}</StatusBanner>}
       {completed ? <GeneralizedPortfolioSummary {...completed}/> : preview && <Cohort preview={preview}/>}
+      {preview && <GeneralizedStressForm key={preview.binding.preview_fingerprint} preview={preview} disabled={!!pending || !prepared}
+        run={(scenario, cancelLatency) => void submit('stress', scenario, cancelLatency)}/>}
+      {stress && <GeneralizedStressSummary {...stress}/>}
     </div>
   </details>;
 }

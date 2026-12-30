@@ -17,6 +17,9 @@ from app.portfolio_research.generalized import GeneralizedPortfolioDraft
 from app.portfolio_research.generalized_preview import (
     GeneralizedPortfolioPreview, PortfolioPreviewRejected, prepare_generalized_portfolio,
 )
+from app.portfolio_research.generalized_stress import (
+    GeneralizedPortfolioStressRequest, GeneralizedPortfolioStressResult, STRESS_OPERATION,
+)
 from app.portfolio_research.models import (PortfolioResearchRunRequest, PortfolioExecutedResult,
     PortfolioAnalysisRequest, PortfolioAnalysisResult, PortfolioStressRequest, PortfolioStressResult)
 from app.portfolio_research.preview import PortfolioDraft, PreviewResult, prepare
@@ -100,15 +103,28 @@ async def generalized_preview(body: GeneralizedPortfolioDraft, request: Request)
 
 @generalized_router.post("/generalized/run", response_model=GeneralizedPortfolioExecutionResult)
 async def generalized_run(body: GeneralizedPortfolioRunRequest, request: Request):
+    return await _run_generalized(body, request, "run_generalized_portfolio")
+
+
+@generalized_router.post("/generalized/stress", response_model=GeneralizedPortfolioStressResult)
+async def generalized_stress(body: GeneralizedPortfolioStressRequest, request: Request):
+    return await _run_generalized(body, request, STRESS_OPERATION)
+
+
+async def _run_generalized(body, request, operation):
     state = _generalized_state(request)
 
     async def execute():
+        portfolio = body
+        if isinstance(body, GeneralizedPortfolioStressRequest):
+            body.validate_scenario()
+            portfolio = body.portfolio
         prepared, guard = await prepare_portfolio_execution(
-            body, state.market_universe_discovery, state.simulation_executor.preflight,
+            portfolio, state.market_universe_discovery, state.simulation_executor.preflight,
         )
         _generalized_state(request)
         return await state.simulation_executor.execute(
-            "run_generalized_portfolio", request=body, prepared_portfolio=prepared, portfolio_guard=guard,
+            operation, request=body, prepared_portfolio=prepared, portfolio_guard=guard,
         )
 
     try:

@@ -288,6 +288,7 @@ def financial_summary(preview, legs, closing):
 
 async def execute_generalized_portfolio(
     engine, preview, prepared, *, execution_assumptions=None, start_guard: Callable[[], None] | None = None,
+    unavailable_by_market=None,
 ):
     """Advance all resting books first, then authorize markets in canonical order."""
     config = preview.config
@@ -307,11 +308,13 @@ async def execute_generalized_portfolio(
                         or inputs.strategy.amm_model != captured.proposal.asset_amm_policy.controls.amm_model):
                     raise ValueError("portfolio session requires independently bound PAPER admission")
                 simulation = inputs.simulation.model_copy(update={"execution": execution_assumptions})
+                unavailable = (unavailable_by_market or {}).get(captured.identity.stable_key)
                 session = engine.run_frames(
                     clock=shared_clock, dataset=inputs.dataset, strategy_config=inputs.strategy, agent_config=inputs.agents,
                     risk_config=inputs.risk, simulation_config=simulation, scenario=captured.proposal.scenario.value,
                     generalized_profile=admission.profile, paper_risk_run=risk_run,
                     minimum_order_notional=captured.proposal.minimum_order_notional,
+                    **({"unavailable_sequences": unavailable} if unavailable else {}),
                 )
                 sessions.append(await stack.enter_async_context(aclosing(session)))
 

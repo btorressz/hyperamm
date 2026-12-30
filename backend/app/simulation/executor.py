@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 RESEARCH_OPERATIONS = frozenset({"run_scenario", "run_generalized_paper", "optimize", "compare_research_configs",
                                  "historical_catalog", "historical_summaries", "historical_provenance", "replay_history",
                                  "compare_scenario_historical", "run_portfolio_research", "analyze_portfolio_research", "stress_portfolio_research", "terminal_portfolio_research",
-                                 "run_generalized_portfolio"})
+                                 "run_generalized_portfolio", "stress_generalized_portfolio"})
+BOUND_PORTFOLIO_OPERATIONS = frozenset({"run_generalized_portfolio", "stress_generalized_portfolio"})
 PAPER_PREFLIGHT_SLOTS = 2
 PAPER_PREFLIGHT_LIMIT = 4
 
@@ -91,7 +92,7 @@ class SimulationExecutor:
             if self._busy:
                 raise ResearchBusyError("Phase 10 research is already running")
             portfolio_inputs = {}
-            if operation == "run_generalized_portfolio":
+            if operation in BOUND_PORTFOLIO_OPERATIONS:
                 guard = inputs.pop("portfolio_guard")
                 guard()
                 portfolio_inputs = {"portfolio_guard": guard, "prepared_portfolio": inputs.pop("prepared_portfolio")}

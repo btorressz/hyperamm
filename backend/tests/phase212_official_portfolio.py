@@ -19,7 +19,7 @@ from phase207_market_coverage import ProbeBudget, collect_scope, inventory, utc_
 from phase2101_portfolio_compatibility import partition, unit
 
 
-async def run():
+async def run(*, stress=False):
     budget = ProbeBudget(SimpleNamespace(weight_limit=180, total_weight_limit=140, request_limit=8, seconds=45))
     started = utc_now()
     discovery = MarketUniverseDiscovery(enabled=True, network="MAINNET", budget=budget)
@@ -37,6 +37,9 @@ async def run():
              "allocations": [], "partitions": [], "reporting": {"reporting_unit": quote},
              "clock": {"frame_count": 40, "interval_seconds": 2},
              "risk_limits": {"exposure_unit": quote, "max_portfolio_gross_exposure": "350"}}
+    if stress:
+        draft["portfolio_id"] = "phase2134-public-info"
+        draft["clock"]["frame_count"] = 20
     report = {"network": "MAINNET", "started_at": started.isoformat(), "scopes": []}
     try:
         async with asyncio.timeout_at(budget.deadline):
@@ -68,10 +71,15 @@ async def run():
                 assumptions.update({key: preset["scoped_scenario"][key]
                                     for key in ("movement_multiplier", "book_levels_per_side", "funding_rate")})
                 assumptions.update(quote_unit=quote, minimum_order_notional="10", simulated_reference_price=reference)
+                if stress:
+                    assumptions.update(funding_rate="0.0003", trace_max_points=20)
+                    assumptions["economics"]["funding_interval_seconds"] = 4 if not dex else 6
                 identity = record.metadata.identity.model_dump(mode="json")
                 selection = {"generation_id": scope.generation.generation_id,
                              "metadata_fingerprint": record.metadata_fingerprint}
                 report["scopes"].append({"identity": identity, **selection})
+                if stress:
+                    report["scopes"][-1]["observed_at"] = record.metadata.observed_at.isoformat()
                 draft["legs"].append({"identity": identity, "selection": selection, "assumptions": assumptions})
                 draft["allocations"].append({"partition_id": pool, "instrument": identity, "amount": "20000", "unit": quote})
                 draft["partitions"].append(partition(pool, dex, "25000", quote) | {"reservation_capacity": "400"})
@@ -85,10 +93,25 @@ async def run():
                         report["rejection"] = response.json()
                         return report
                     preview = response.json()
+                    if stress:
+                        for saved, captured in zip(report["scopes"], preview["legs"], strict=True):
+                            assert saved["identity"] == captured["identity"]
+                            saved["source_fingerprint"] = captured["source_fingerprint"]
                     before = budget.report()["actual_requests"]
-                    response = await client.post(prefix + "/run", json={
+                    request = {
                         "config": preview["config"], "expected": preview["binding"], "evaluated_at": preview["evaluated_at"],
-                    })
+                    }
+                    route = "/run"
+                    if stress:
+                        route = "/stress"
+                        request = {"portfolio": request, "scenario": {
+                            "scenario_type": "FUNDING_STRESS", "onset_frame": 6, "duration_frames": 14,
+                            "instrument_shocks": [
+                                {"market_key": "HYPERLIQUID:MAINNET:CORE_PERP::ETH", "magnitude": "0.0009"},
+                                {"market_key": "HYPERLIQUID:MAINNET:HIP3_PERP:xyz:AAOI", "magnitude": "-0.0009"},
+                            ],
+                        }}
+                    response = await client.post(prefix + route, json=request)
                     if not response.is_success:
                         report["rejection"] = response.json()
                         return report
@@ -108,5 +131,9 @@ async def run():
 
 
 if __name__ == "__main__":
+    import argparse
     import json
-    print(json.dumps(asyncio.run(run()), separators=(",", ":"), sort_keys=True))
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stress", action="store_true")
+    print(json.dumps(asyncio.run(run(stress=parser.parse_args().stress)), separators=(",", ":"), sort_keys=True))

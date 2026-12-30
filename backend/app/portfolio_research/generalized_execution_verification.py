@@ -42,7 +42,7 @@ _LOCAL_RESTRICTIONS = {
 }
 
 
-def _verify_simulation(witness, captured, inputs, profile, model, execution):
+def _verify_simulation(witness, captured, inputs, profile, model, execution, *, unavailable_sequences=frozenset()):
     result = witness.simulation
     config = inputs.simulation.model_copy(update={"execution": execution})
     accounting_config = AccountingConfig(**(config.accounting.model_dump() | {
@@ -58,7 +58,7 @@ def _verify_simulation(witness, captured, inputs, profile, model, execution):
             or result.run_fingerprint != simulation_run_fingerprint(
                 dataset_fingerprint=inputs.dataset.fingerprint, strategy=inputs.strategy, agents=inputs.agents,
                 risk=inputs.risk, accounting_config=accounting_config, simulation_config=config, profile=profile,
-                research_risk_model=model,
+                research_risk_model=model, unavailable_sequences=unavailable_sequences,
             )
             or result.research_assumptions != capture_assumptions(inputs.dataset, inputs.dataset.frames, result.scenario, None)
             or result.metrics.frame_count != len(inputs.dataset.frames)
@@ -126,7 +126,8 @@ def _orders_and_fills(result, frames, execution):
     return created, resting, immediate
 
 
-def _replay_leg(witness, frames, inputs, model, config, execution, supervisor_recommendations):
+def _replay_leg(witness, frames, inputs, model, config, execution, supervisor_recommendations, *,
+                unavailable_sequences=frozenset()):
     result = witness.simulation
     clock = SimulationClock(frames[0].timestamp)
     account = AccountingService(result.research_market, config=config, clock=clock)
@@ -181,10 +182,14 @@ def _replay_leg(witness, frames, inputs, model, config, execution, supervisor_re
     for frame, detail in zip(frames, witness.frames, strict=True):
         timestamp = frame.timestamp
         clock.set(timestamp)
-        for key, deadline in tuple(pending_cancels.items()):
-            if deadline <= timestamp:
-                confirm_cancel(key, timestamp)
-                pending_cancels.pop(key)
+        available = frame.sequence not in unavailable_sequences
+        if available:
+            for key, deadline in tuple(pending_cancels.items()):
+                if deadline <= timestamp:
+                    confirm_cancel(key, timestamp)
+                    pending_cancels.pop(key)
+        elif created[timestamp] or resting[timestamp] or immediate[timestamp] or detail.authorized_quotes:
+            raise ValueError("portfolio downtime cannot submit, fill or authorize orders")
         record(resting[timestamp])
         account.observe_funding(frame.perp_context)
         account.mark(frame.perp_context.mark_price, observed_at=timestamp)
@@ -215,7 +220,8 @@ def _replay_leg(witness, frames, inputs, model, config, execution, supervisor_re
             risk_frame = witness.research_risk.frames[frame.sequence - 1] if witness.research_risk else None
             candidates = detail.authorization_witness.risk_candidates
             decision = _verify_frame_risk(auth, candidates, risk_frame,
-                                          frame, refs, opening, account, model, inputs, firewall, history.version)
+                                          frame, refs, opening, account, model, inputs, firewall, history.version,
+                                          venue_uncertain=not available)
             authorized = verify_authorized_quote_witness(detail, inputs.strategy.amm_model)
             _verify_quote_context(authorized, candidates, recommendations, agent_version, decision, inputs)
         else:
@@ -225,7 +231,8 @@ def _replay_leg(witness, frames, inputs, model, config, execution, supervisor_re
         account.reserve(authorized, opening)
         if (auth.accounting_fingerprint, auth.accounting_version) != (account.fingerprint, account.version):
             raise ValueError("portfolio authorization accounting does not reconcile")
-        actions = reconcile_quotes(authorized, opening, inputs.strategy.replace_tolerance_bps, inputs.strategy.size_tolerance)
+        actions = reconcile_quotes(authorized, opening, inputs.strategy.replace_tolerance_bps,
+                                   inputs.strategy.size_tolerance) if available else ()
         submissions = iter(created[timestamp])
         order = next(submissions, None)
         cancellation_pending = False
@@ -301,7 +308,8 @@ def _verify_selection(preview, index, opening, detail, capital, assessment, inpu
         raise ValueError("portfolio local authorization evidence does not reconcile")
 
 
-def _verify_frame_risk(auth, candidates, risk_frame, frame, refs, opening, account, model, inputs, firewall, market_version):
+def _verify_frame_risk(auth, candidates, risk_frame, frame, refs, opening, account, model, inputs, firewall, market_version,
+                       *, venue_uncertain=False):
     quotes = tuple(QuoteLevel(side=side, level_index=level, price=price, size=size,
                              distance_bps=0, source_model=inputs.strategy.amm_model)
                    for side, level, price, size in candidates)
@@ -322,6 +330,7 @@ def _verify_frame_risk(auth, candidates, risk_frame, frame, refs, opening, accou
     decision = firewall.evaluate(
         refs=refs, quotes=quotes, current_position=vault.position_base, mark=mark, liquidation=None, pnl=to_pnl_drawdown(vault),
         market_version=market_version, inventory_version=account.position.version, perp_version=frame.perp_context.version,
+        venue_uncertain=venue_uncertain,
         existing_orders=opening, capital=vault, max_capital_utilization=account.config.max_capital_utilization,
         research_risk=research, research_risk_invalid=model is not None and research is None,
     ).model_copy(update={"created_at": frame.timestamp})
@@ -394,7 +403,7 @@ def _verify_supervisor_table(evidence):
     return table
 
 
-def verify_execution(evidence, preview, execution_assumptions=None):
+def verify_execution(evidence, preview, execution_assumptions=None, *, transform=None):
     config = preview.config
     validate_execution_workload(config)
     frame_times = config.clock.frame_times()
@@ -420,8 +429,13 @@ def verify_execution(evidence, preview, execution_assumptions=None):
                 raise ValueError("portfolio leg result does not match its original allocation or evidence")
             assessment = _leg_assessment(config, spec, allocation, captured.source, preview.evaluated_at)
             inputs = assessment._build_inputs()
+            unavailable = frozenset()
+            if transform is not None:
+                inputs, unavailable = transform(spec, inputs)
             execution = execution_assumptions or PaperExecutionAssumptions.model_validate(leg.simulation.execution_assumptions)
-            simulation_config = _verify_simulation(leg, captured, inputs, assessment.profile, assessment.risk_model, execution)
+            availability = {"unavailable_sequences": unavailable} if unavailable else {}
+            simulation_config = _verify_simulation(leg, captured, inputs, assessment.profile, assessment.risk_model,
+                                                   execution, **availability)
             risk = leg.research_risk
             if ((risk is None) != (assessment.risk_model is None) or (risk is not None and (
                     risk.model_fingerprint != captured.risk_model_fingerprint
@@ -431,7 +445,7 @@ def verify_execution(evidence, preview, execution_assumptions=None):
                 raise ValueError("portfolio market risk evidence does not match the simulation")
             replays.append(_replay_leg(SimpleNamespace(simulation=leg.simulation, frames=frames, research_risk=risk),
                                        inputs.dataset.frames, inputs, assessment.risk_model, simulation_config, execution,
-                                       supervisor_recommendations))
+                                       supervisor_recommendations, **availability))
             assessments.append(assessment)
             scenarios.append(inputs)
 
@@ -456,3 +470,4 @@ def verify_execution(evidence, preview, execution_assumptions=None):
     expected = financial_summary(preview, evidence.legs, evidence.frames[-1])
     if any(getattr(evidence, key) != value for key, value in expected.items()):
         raise ValueError("portfolio aggregate accounting does not reconcile")
+    return tuple(scenarios)

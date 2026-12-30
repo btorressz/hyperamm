@@ -23,6 +23,9 @@ import { PortfolioAnalytics } from '../portfolio/PortfolioAnalytics';
 import { GeneralizedPortfolioSummary } from '../portfolio/GeneralizedPortfolio';
 import { checkedGeneralizedPortfolioResult } from '../../utils/generalizedPortfolio';
 import type { GeneralizedPortfolioRunRequest } from '../../types/generalizedPortfolio';
+import type { GeneralizedPortfolioStressRequest } from '../../types/generalizedPortfolioStress';
+import { checkedGeneralizedPortfolioStress } from '../../utils/generalizedPortfolioStress';
+import { GeneralizedStressSummary } from '../portfolio/GeneralizedPortfolioStress';
 
 async function restore(job: ResearchJob, signal: AbortSignal): Promise<ReactNode> {
   const { result, request } = boundResult(job, await api.researchResult(job.job_id, signal));
@@ -63,6 +66,11 @@ async function restore(job: ResearchJob, signal: AbortSignal): Promise<ReactNode
       const completed = await checkedGeneralizedPortfolioResult(result, request as GeneralizedPortfolioRunRequest);
       verify(completed.result_fingerprint === fingerprint && completed.preview.binding.preview_fingerprint === r.source_fingerprint);
       return <GeneralizedPortfolioSummary result={completed} receiptId={r.receipt_id}/>;
+    }
+    case 'stress_generalized_portfolio': {
+      const completed = await checkedGeneralizedPortfolioStress(result, request as GeneralizedPortfolioStressRequest);
+      verify(completed.result_fingerprint === fingerprint && completed.preview.binding.preview_fingerprint === r.source_fingerprint);
+      return <GeneralizedStressSummary result={completed} receiptId={r.receipt_id}/>;
     }
     case 'run_scenario': {
       const scenario = (result.result ?? result) as SimulationResult;

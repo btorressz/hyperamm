@@ -47,13 +47,15 @@ from .market_profiles import normalize_quotes
 
 def simulation_run_fingerprint(*, dataset_fingerprint, strategy, agents, risk, accounting_config,
                                simulation_config, profile, predictive_model=None,
-                               execution_evidence_keys=None, research_risk_model=None):
+                               execution_evidence_keys=None, research_risk_model=None,
+                               unavailable_sequences=frozenset()):
     """Shared by the engine and historical receipt verification."""
     return stable_fingerprint({
         **({"research_market_profile": profile.evidence()} if profile is not None else {}),
         **({"execution_assumptions_fingerprint": simulation_config.execution.fingerprint,
             "execution_evidence_keys": execution_evidence_keys} if simulation_config.execution.modeled else {}),
         **({"research_risk_fingerprint": research_risk_model.fingerprint()} if research_risk_model is not None else {}),
+        **({"hypothetical_unavailable_sequences": tuple(sorted(unavailable_sequences))} if unavailable_sequences else {}),
         "engine_version":version.SIMULATION_ENGINE_VERSION,
         "dataset_fingerprint":dataset_fingerprint,
         "strategy":strategy,
@@ -219,6 +221,7 @@ class SimulationEngine:
         minimum_order_notional:Decimal|None=None,
         coordinated: bool = True,
         clock: SimulationClock | None = None,
+        unavailable_sequences: frozenset[int] = frozenset(),
     ) -> AsyncGenerator[SimulationFrameProposal | SimulationFrameCompletion | SimulationResult,
                         tuple[QuoteLevel, ...] | None]:
         """Suspend each coordinated frame before authorization and after matching.
@@ -243,6 +246,9 @@ class SimulationEngine:
         generalized_paper = generalized_profile is not None
         if coordinated and not generalized_paper:
             raise ValueError("coordinated simulation requires generalized PAPER")
+        if unavailable_sequences and (not coordinated or not simulation_config.execution.modeled or not risk.enabled
+                or not unavailable_sequences <= {frame.sequence for frame in frames}):
+            raise ValueError("hypothetical downtime requires coordinated modeled matching and local risk")
         if coordinated and len(frames) * strategy.levels_per_side * 2 > CLOSED_ORDER_LIMIT:
             raise SimulationFrameEvidenceLimitError("coordinated simulation exceeds the retained order limit")
         if minimum_order_notional is not None and (not generalized_paper
@@ -401,20 +407,21 @@ class SimulationEngine:
             dataset_fingerprint=dataset.fingerprint, strategy=strategy, agents=agents, risk=risk,
             accounting_config=accounting.config, simulation_config=simulation_config, profile=profile,
             predictive_model=predictive_model, execution_evidence_keys=execution_evidence_keys,
-            research_risk_model=research_risk_model)
+            research_risk_model=research_risk_model, unavailable_sequences=unavailable_sequences)
 
         for frame in frames:
             clock.set(frame.timestamp)
+            available = frame.sequence not in unavailable_sequences
             refs=build_simulated_references(
                 frame,agreement_bps=risk.source_agreement_bps,outlier_bps=risk.source_outlier_bps,
                 version=frame.sequence,
             )
             # Bind this frame before resting-order or immediate submit fills can occur.
             fill_refs=refs
-            if simulation_config.execution.modeled and execution_evidence_keys is not None:
+            if available and simulation_config.execution.modeled and execution_evidence_keys is not None:
                 key, received_at = execution_evidence_keys[frame.sequence]
                 paper.update_market(frame.market, evidence_key=key, evidence_at=received_at)
-            else:
+            elif available:
                 paper.update_market(frame.market)
             inventory=build_inventory_state(
                 market=strategy.market,position=accounting.position.position_base,
@@ -471,7 +478,7 @@ class SimulationEngine:
                 refs=refs,quotes=agent_quotes,current_position=inventory.position_base,
                 mark=frame.perp_context.mark_price,liquidation=None,pnl=pnl_for_risk,
                 market_version=market_decision.version,inventory_version=inventory.version,
-                perp_version=frame.perp_context.version,venue_uncertain=False,existing_orders=existing,
+                perp_version=frame.perp_context.version,venue_uncertain=not available,existing_orders=existing,
                 capital=vault,max_capital_utilization=accounting.config.max_capital_utilization,
                 **research_control,
             )
@@ -538,9 +545,11 @@ class SimulationEngine:
                 "agent_fingerprint":agent_decision.fingerprint,
                 "accounting":accounting.version,"accounting_fingerprint":accounting.fingerprint,
             }
-            actions=await orders.reconcile(
-                strategy.market,authorized,strategy.replace_tolerance_bps,strategy.size_tolerance
-            )
+            # The synthetic mark and funding clock continue. A closed namespace
+            # cannot submit, match, request cancellation or confirm an earlier one.
+            actions = await orders.reconcile(
+                strategy.market, authorized, strategy.replace_tolerance_bps, strategy.size_tolerance,
+            ) if available else []
             telemetry.observe_reconcile(actions,await paper.get_open_orders())
             shadow_evaluation.mature(telemetry,history)
 

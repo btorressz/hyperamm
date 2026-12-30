@@ -45,6 +45,7 @@ TYPED = {
     "compare_scenario_historical": (ScenarioHistoricalRequest, ScenarioHistoricalResponse),
 }
 PRIVATE = re.compile(r"(?i)(?:\b(?:https?|wss?|file)://|/(?:home|Users|root)/|\bbearer\s+|0x[0-9a-f]{64}\b)")
+BOUND_PORTFOLIO_OPERATIONS = {"run_generalized_portfolio", "stress_generalized_portfolio"}
 
 
 def public_evidence(value):
@@ -70,7 +71,7 @@ def capture(operation, inputs):
                     and inputs["metadata"] == scope.metadata
                     and inputs["max_age_seconds"] == scope.max_age_seconds
                     and inputs["network"] == scope.generation.network)
-    elif operation == "run_generalized_portfolio":
+    elif operation in BOUND_PORTFOLIO_OPERATIONS:
         keys = {"request"}
     elif operation in TYPED:
         keys = {"request", "strategy", "agents", "risk", "market_profile"}
@@ -80,7 +81,7 @@ def capture(operation, inputs):
                 "agent_grid", "training_scenarios", "validation_scenarios", "max_candidates", "top_n",
                 "objective"}
     data = TypeAdapter(object).dump_python({k: v for k, v in inputs.items() if k in keys}, mode="json")
-    if operation == "run_generalized_portfolio":
+    if operation in BOUND_PORTFOLIO_OPERATIONS:
         data["authorization_witness_version"] = AUTHORIZATION_WITNESS_VERSION
     if operation == "optimize":
         StrategyOptimizer.enumerate_grid(data["strategy_grid"], data["agent_grid"], data["max_candidates"])
@@ -229,6 +230,17 @@ def check_segments(value, data):
 
 
 def identities(op, data, body):
+    if op == "stress_generalized_portfolio":
+        from app.portfolio_research.generalized_stress import (
+            GeneralizedPortfolioStressRequest, GeneralizedPortfolioStressResult,
+        )
+        require(set(data) == {"request", "authorization_witness_version"}
+                and data["authorization_witness_version"] == AUTHORIZATION_WITNESS_VERSION)
+        request = parse(GeneralizedPortfolioStressRequest, data["request"])
+        value = parse(GeneralizedPortfolioStressResult, body)
+        value.verify_request(request)
+        value.bounded_json()
+        return value.result_fingerprint, value.preview.binding.preview_fingerprint, None
     if op == "run_generalized_portfolio":
         require(set(data) == {"request"} or (
             set(data) == {"request", "authorization_witness_version"}
@@ -311,7 +323,7 @@ def verify(job, raw):
     digest = sha256(raw).hexdigest()
     # Only the portable request required by existing browser validators.
     view = {"result": body}
-    if job.operation in {"terminal_portfolio_research", "run_generalized_portfolio"}:
+    if job.operation == "terminal_portfolio_research" or job.operation in BOUND_PORTFOLIO_OPERATIONS:
         view["request"] = data["request"]
     if job.operation == "run_generalized_paper":
         view["request"] = dict(proposal=data["proposal"], expected=data["expected"])
