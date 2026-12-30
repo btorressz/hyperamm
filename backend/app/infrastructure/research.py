@@ -50,6 +50,11 @@ class CoordinatedSimulationExecutor:
         if self._closed:
             raise ResearchBusyError("Phase 10 research worker is shutting down")
         preflighted = inputs.pop("preflighted", None) if operation == "run_generalized_paper" else None
+        portfolio_inputs = {}
+        if operation == "run_generalized_portfolio":
+            guard = inputs.pop("portfolio_guard")
+            guard()
+            portfolio_inputs = {"portfolio_guard": guard, "prepared_portfolio": inputs.pop("prepared_portfolio")}
         inputs = deepcopy(inputs)
         process_id, session_id = self.identity()
         # Generation guards are process-local. The captured request already binds
@@ -84,7 +89,7 @@ class CoordinatedSimulationExecutor:
             raise ResearchBusyError("Phase 10 research worker is shutting down")
         # Detached task owns admission until the real worker finishes. A cancelled
         # HTTP waiter must not release capacity or cancel the thread's calculation.
-        task = asyncio.create_task(self._work(operation, inputs, metadata, status_key, lease.start()),
+        task = asyncio.create_task(self._work(operation, inputs | portfolio_inputs, metadata, status_key, lease.start()),
                                    name="redis-coordinated-research")
         self._tasks.add(task)
         def finished(future):

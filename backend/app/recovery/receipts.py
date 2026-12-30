@@ -8,6 +8,7 @@ from pydantic import TypeAdapter
 
 from app.diagnostics import credential_field
 from app.portfolio_research.aggregation import bounded_json
+from app.portfolio_research.execution import GeneralizedPortfolioExecutionResult, GeneralizedPortfolioRunRequest
 from app.portfolio_research.models import (
     PortfolioAnalysisRequest, PortfolioAnalysisResult, PortfolioExecutedResult,
     PortfolioResearchRunRequest, PortfolioStressRequest, PortfolioStressResult,
@@ -68,6 +69,8 @@ def capture(operation, inputs):
                     and inputs["metadata"] == scope.metadata
                     and inputs["max_age_seconds"] == scope.max_age_seconds
                     and inputs["network"] == scope.generation.network)
+    elif operation == "run_generalized_portfolio":
+        keys = {"request"}
     elif operation in TYPED:
         keys = {"request", "strategy", "agents", "risk", "market_profile"}
     else:
@@ -223,6 +226,14 @@ def check_segments(value, data):
 
 
 def identities(op, data, body):
+    if op == "run_generalized_portfolio":
+        require(set(data) == {"request"})
+        request = parse(GeneralizedPortfolioRunRequest, data["request"])
+        value = parse(GeneralizedPortfolioExecutionResult, body)
+        request.verify_preview(value.preview)
+        require(request.execution_assumptions == value.execution_assumptions)
+        value.bounded_json()
+        return value.result_fingerprint, value.preview.binding.preview_fingerprint, None
     if op == "run_generalized_paper":
         value = parse(GeneralizedPaperResult, body)
         check_finance(value.result)
@@ -293,7 +304,7 @@ def verify(job, raw):
     digest = sha256(raw).hexdigest()
     # Only the portable request required by existing browser validators.
     view = {"result": body}
-    if job.operation == "terminal_portfolio_research":
+    if job.operation in {"terminal_portfolio_research", "run_generalized_portfolio"}:
         view["request"] = data["request"]
     if job.operation == "run_generalized_paper":
         view["request"] = dict(proposal=data["proposal"], expected=data["expected"])

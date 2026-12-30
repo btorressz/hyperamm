@@ -34,6 +34,10 @@ class SimulationService:
         from .generalized_market_profiles import execute_paper
         return await execute_paper(self.engine, **inputs)
 
+    async def run_generalized_portfolio(self, *, request, prepared_portfolio, portfolio_guard):
+        from app.portfolio_research.execution import run_generalized_portfolio
+        return await run_generalized_portfolio(self.engine, request, prepared_portfolio, portfolio_guard)
+
     async def historical_catalog(self, *, storage_root):
         from app.research_replay.runner import catalog
         return catalog(storage_root)

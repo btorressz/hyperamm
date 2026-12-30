@@ -25,6 +25,7 @@ JobOperation = Literal[
     "run_scenario", "run_generalized_paper", "optimize", "compare_research_configs",
     "replay_history", "compare_scenario_historical", "run_portfolio_research",
     "analyze_portfolio_research", "stress_portfolio_research", "terminal_portfolio_research",
+    "run_generalized_portfolio",
 ]
 JobState = Literal[
     "PREPARED", "RUNNING", "COMPLETED", "INTERRUPTED", "REPLAYABLE",
