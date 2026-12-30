@@ -7,6 +7,7 @@ import type { MarketUniverseIdentity } from '../../types/marketUniverse';
 import { marketUniverseKey } from '../../utils/marketUniverse';
 import { exactDecimal } from '../../utils/orderView';
 import { Metrics, Panel } from '../TerminalPrimitives';
+import { PortfolioRiskTimeline, PortfolioEvidenceExport, PortfolioStressContributions, PortfolioCapturedSources } from './InstitutionalPortfolioAnalytics';
 
 const words = (value: string) => value.toLowerCase().replaceAll('_', ' ');
 const name = (identity: MarketUniverseIdentity) => `${identity.dex ? `${identity.dex}:` : ''}${identity.instrument_name}`;
@@ -169,7 +170,7 @@ export function GeneralizedStressSummary({result, jobId, receiptId}: {result: Ge
   return <Panel title="Generalized portfolio stress comparison" meta="HYPOTHETICAL PAPER">
     <Metrics items={[
       ['Scenario', generalizedStressScenarios[result.scenario.scenario_type]], ['Matched pre-stress frames', result.pre_stress_frames],
-      ['Baseline portfolio risk', baseline.finance.risk.decision], ['Stressed portfolio risk', stressed.finance.risk.decision],
+      ['Baseline portfolio risk (closing)', baseline.finance.risk.decision], ['Stressed portfolio risk (closing)', stressed.finance.risk.decision],
     ]}/>
     {(baseline.finance.risk.known_breaches.length > 0 || stressed.finance.risk.known_breaches.length > 0) &&
       <p>Known baseline breaches {baseline.finance.risk.known_breaches.join(', ') || 'None'} · Known stress breaches {stressed.finance.risk.known_breaches.join(', ') || 'None'}</p>}
@@ -185,6 +186,12 @@ export function GeneralizedStressSummary({result, jobId, receiptId}: {result: Ge
     {agents.markets_with_more_portfolio_restrictions.length > 0 && <p>Increased portfolio restrictions · {preview.config.legs
       .filter(leg => agents.markets_with_more_portfolio_restrictions.includes(marketUniverseKey(leg.identity)))
       .map(leg => name(leg.identity)).join(', ')}</p>}
+    <PortfolioRiskTimeline preview={preview} baseline={baseline.execution.frames} stressed={stressed.execution.frames}
+      closingBaseline={baseline.finance.risk.decision} closingStress={stressed.finance.risk.decision} fitKey={result.result_fingerprint}
+      collateralHistory={stressed.finance.collateral_valuation_history}/>
+    <PortfolioStressContributions result={result}/>
+    <PortfolioCapturedSources preview={preview}/>
+    <PortfolioEvidenceExport result={result} fingerprint={result.result_fingerprint}/>
     <MarketEvidence title="Baseline" rows={agents.baseline} arm={baseline}/>
     <MarketEvidence title="Stress" rows={agents.stressed} arm={stressed}/>
     <details><summary>Three observational advisers</summary>

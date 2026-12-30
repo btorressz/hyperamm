@@ -11,6 +11,9 @@ import { exactDecimal } from '../../utils/orderView';
 import { researchPaperDefaults } from '../../utils/replayEvidence';
 import { Metrics, Panel, StatusBanner } from '../TerminalPrimitives';
 import { GeneralizedStressForm, GeneralizedStressSummary } from './GeneralizedPortfolioStress';
+import { GeneralizedPortfolioBuilder } from './GeneralizedPortfolioBuilder';
+import { PortfolioRiskTimeline, PortfolioEvidenceExport, PortfolioWorkloadPanel, PortfolioCapturedSources } from './InstitutionalPortfolioAnalytics';
+import { portfolioWorkload } from '../../utils/institutionalPortfolio';
 
 const words = (value: string) => value.toLowerCase().replaceAll('_', ' ');
 const unitName = (symbol: string) => symbol === 'HYPOTHETICAL_QUOTE' ? 'PAPER quote units' : symbol;
@@ -77,6 +80,9 @@ export function GeneralizedPortfolioSummary({ result, receiptId, jobId }: {
       ['Modeled start', preview.config.clock.start_at],
     ]}/>
     <Cohort preview={preview} execution={execution}/>
+    <PortfolioRiskTimeline preview={preview} baseline={execution.frames} fitKey={result.result_fingerprint}/>
+    <PortfolioCapturedSources preview={preview}/>
+    <PortfolioEvidenceExport result={result} fingerprint={result.result_fingerprint}/>
     <p className="portfolioIdentifier">Result fingerprint <code>{result.result_fingerprint}</code></p>
     {jobId && <p className="portfolioIdentifier">Research job <code>{jobId}</code></p>}
     {receiptId && <p className="portfolioIdentifier">Receipt ID <code>{receiptId}</code></p>}
@@ -90,20 +96,25 @@ export function GeneralizedPortfolioResearch() {
   const [stress, setStress] = useState<{result: GeneralizedPortfolioStressResult; jobId?: string}>();
   const [pending, setPending] = useState<'preview' | 'run' | 'stress'>();
   const [message, setMessage] = useState('');
+  const [builderBusy, setBuilderBusy] = useState(false);
+  const draftRevision = useRef(0);
+  function changeDraft(value: string) { draftRevision.current++; setText(value); setPreview(undefined); setCompleted(undefined); setStress(undefined); setMessage(''); }
   const abort = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
     if (!preview) return;
-    const timer = window.setTimeout(() => setPreview(undefined), Math.max(0, Date.parse(preview.valid_until) - Date.now()));
+    const timer = window.setTimeout(() => setPreview(current => current?.binding.preview_fingerprint === preview.binding.preview_fingerprint ? undefined : current), Math.max(0, Date.parse(preview.valid_until) - Date.now()));
     return () => window.clearTimeout(timer);
   }, [preview]);
   const prepared = generalizedPortfolioRunRequest(preview);
 
   async function submit(mode: 'preview' | 'run' | 'stress', scenario?: GeneralizedPortfolioStressScenario, cancelLatency = 0) {
     const request = mode !== 'preview' ? generalizedPortfolioRunRequest(preview) : undefined;
-    if (abort.current || (mode !== 'preview' && !request)) return;
+    if (abort.current || builderBusy || (mode !== 'preview' && (!request || !portfolioWorkload(request.config, mode === 'stress').valid))) return;
+    const revision = draftRevision.current;
     const controller = new AbortController();
     abort.current = controller;
+    const current = () => !controller.signal.aborted && abort.current === controller && draftRevision.current === revision;
     setPending(mode);
     setCompleted(undefined);
     setStress(undefined);
@@ -116,16 +127,16 @@ export function GeneralizedPortfolioResearch() {
             cancel_latency_ms: cancelLatency, depth_sensitive: true}}
           : request;
         const evidence = await api.generalizedPortfolioStress({contract_version: generalizedStressVersion, portfolio, scenario}, controller.signal);
-        if (!controller.signal.aborted) setStress(evidence);
+        if (current()) setStress(evidence);
       } else if (request) {
         const evidence = await api.generalizedPortfolioRun(request, controller.signal);
-        if (!controller.signal.aborted) setCompleted(evidence);
+        if (current()) setCompleted(evidence);
       } else {
         const checked = await api.generalizedPortfolioPreview(parseGeneralizedPortfolioDraft(text), controller.signal);
-        if (!controller.signal.aborted) setPreview(checked);
+        if (current()) setPreview(checked);
       }
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (!current()) return;
       if (mode !== 'stress') setPreview(undefined);
       setMessage(error instanceof TypeError ? 'Local research connection is unavailable.' :
         error instanceof Error ? error.message : 'Generalized portfolio research is unavailable.');
@@ -140,15 +151,18 @@ export function GeneralizedPortfolioResearch() {
   return <details className="researchInset generalizedPortfolio">
     <summary>Generalized portfolio execution</summary>
     <div className="portfolioActions stack">
-      <label>Generalized portfolio configuration JSON
-        <textarea rows={6} value={text} maxLength={generalizedPortfolioRequestByteLimit} disabled={!!pending}
-          onChange={e => {setText(e.target.value); setPreview(undefined); setCompleted(undefined); setStress(undefined); setMessage('');}}/>
-      </label>
+      <GeneralizedPortfolioBuilder text={text} change={changeDraft} disabled={!!pending} onBusy={setBuilderBusy}/>
+      <details><summary>Advanced configuration import / JSON</summary>
+        <label>Generalized portfolio configuration JSON
+          <textarea rows={6} value={text} maxLength={generalizedPortfolioRequestByteLimit} disabled={!!pending || builderBusy}
+            onChange={e => changeDraft(e.target.value)}/>
+        </label>
+      </details>
       <div className="actions">
-        <button type="button" disabled={!!pending || !text.trim()} onClick={() => void submit('preview')}>
+        <button type="button" disabled={!!pending || builderBusy || !text.trim()} onClick={() => void submit('preview')}>
           Validate generalized portfolio
         </button>
-        <button type="button" disabled={!!pending || !prepared} onClick={() => void submit('run')}>
+        <button type="button" disabled={!!pending || builderBusy || !prepared || !portfolioWorkload(prepared.config).valid} onClick={() => void submit('run')}>
           Run generalized PAPER portfolio
         </button>
         {pending && <button type="button" onClick={() => {
@@ -164,7 +178,8 @@ export function GeneralizedPortfolioResearch() {
         prepared ? `Configuration prepared until ${preview?.valid_until}.` : 'Validate the configuration before running.'}</p>
       {message && <StatusBanner>{message}</StatusBanner>}
       {completed ? <GeneralizedPortfolioSummary {...completed}/> : preview && <Cohort preview={preview}/>}
-      {preview && <GeneralizedStressForm key={preview.binding.preview_fingerprint} preview={preview} disabled={!!pending || !prepared}
+      {preview && <PortfolioWorkloadPanel draft={preview.config}/>}
+      {preview && <GeneralizedStressForm key={preview.binding.preview_fingerprint} preview={preview} disabled={!!pending || builderBusy || !prepared || !portfolioWorkload(preview.config, true).valid}
         run={(scenario, cancelLatency) => void submit('stress', scenario, cancelLatency)}/>}
       {stress && <GeneralizedStressSummary {...stress}/>}
     </div>

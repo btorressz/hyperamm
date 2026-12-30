@@ -7,6 +7,7 @@ import { exactDecimal } from './orderView';
 import { researchPaperDefaults } from './replayEvidence';
 import { canonicalResearchJson, researchFingerprint } from './researchFingerprint';
 import { verify } from './researchJobs';
+import { validateStressPresentation } from './institutionalPortfolio';
 
 const digest = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const decimal = (value: string | null) => typeof value === 'string' && value.length <= 160 && exactDecimal(value) !== '—';
@@ -64,6 +65,7 @@ export async function checkedGeneralizedPortfolioStress(value: unknown, request:
     comparison.every(row => (row.baseline === null || decimal(row.baseline)) && (row.stressed === null || decimal(row.stressed)) &&
       (row.status === 'COMPARABLE' ? [row.baseline, row.stressed, row.difference].every(decimal) :
         row.status === 'UNAVAILABLE' && row.difference === null)));
+  validateStressPresentation(result);
   const {result_fingerprint, ...payload} = result;
   verify(await researchFingerprint(payload) === result_fingerprint);
   return result;
