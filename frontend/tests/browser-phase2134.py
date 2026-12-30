@@ -26,6 +26,7 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     await page.route(f"**{PORTFOLIO}/stress", retain_response)
     await page.goto(explorer.BASE + "/#/portfolio-research")
     await page.get_by_text("Generalized portfolio execution", exact=True).click()
+    await page.get_by_text("Advanced configuration import / JSON", exact=True).click()
     await page.get_by_role("textbox", name="Generalized portfolio configuration JSON").fill(json.dumps(draft))
     async with page.expect_response(f"**{PORTFOLIO}/preview") as reviewed:
         await page.get_by_role("button", name="Validate generalized portfolio").click()

@@ -256,3 +256,18 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Phase 21.5: responsive structured generalized portfolio controls. */
+.institutionalBuilder,.institutionalLeg,.institutionalWorkload { min-width:0; }
+.institutionalBuilder fieldset,.institutionalLeg,.institutionalWorkload { border:1px solid #2a4055; border-radius:6px; padding:12px; margin:8px 0; }
+.institutionalFields { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px;min-width:0; }
+.institutionalFields label,.institutionalBudget label { display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere; }
+.institutionalFields input,.institutionalFields select { width:100%;box-sizing:border-box; }
+.institutionalBudget label span { font-variant-numeric:tabular-nums; }
+.institutionalBudget meter { width:100%;height:14px; }
+.institutionalWorkload {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;}
+.institutionalWorkload h4,.institutionalWorkload p { grid-column:1/-1;margin:0; }
+.institutionalLeg {overflow-wrap:anywhere;}
+.institutionalLeg summary {font-weight:600;cursor:pointer;margin-bottom:8px;}
+.institutionalLeg h4 {margin:0 0 8px;}
+@media(max-width:600px){.institutionalBuilder fieldset,.institutionalLeg,.institutionalWorkload{padding:8px;}}
