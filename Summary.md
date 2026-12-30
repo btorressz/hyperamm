@@ -4,6 +4,8 @@ Phase 20.0 and 20.1 add read-only namespace inventory and on-demand Core and HIP
 
 Phase 20.2 and 20.3 add generation-bound capability decisions and selected public context and book evidence in the existing Explorer. PAPER, operational and signed venue decisions have independent evidence requirements. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
 
+Phase 20.4 and 20.5 extend Generalized PAPER to qualified Core and HIP-3 selections beyond the legacy catalog. Both AMM models use the same quote compiler, worker, risk and accounting. Versioned asset-family presets provide editable hypothetical assumptions under an operator-declared classification. The existing research journal retains the accepted scope and scenario for offline review. [Scoped PAPER architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_4_5_ACCEPTANCE.md)
+
 Phase 19.4 merged in PR #114. It adds coordinated local backup, verified staged restore and same-schema upgrade rehearsal. Settings reports each storage domain and the last validated backup. Phase 19.5 merged in PR #115 and exercises the full local recovery workflow, including read-only review and venue quarantine. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Operator runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 
 > **Phase 19.3 · merged in PR #113.** Replay can show whether a local historical dataset has a verified manifest or passed legacy validation. The optional manifest upgrade preserves original bodies and source fingerprints. Restored research results keep their own verified receipts. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)

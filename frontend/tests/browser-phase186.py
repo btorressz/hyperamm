@@ -476,7 +476,7 @@ def run_suite(args, extension=None, *, backend_app="browser-phase182:fixture_app
                    "LIVE_STREAMS_ENABLED": "false", "REDIS_ENABLED": "false"}
     processes = []
     try:
-        with TemporaryDirectory() as scratch, ExitStack() as logs:
+        with TemporaryDirectory(dir=args.output.resolve()) as scratch, ExitStack() as logs:
             environment["PHASE1641_FIXTURE_ROOT"] = str(Path(scratch) / "replay")
             try:
                 for directory, command in (
