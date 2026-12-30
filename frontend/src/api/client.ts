@@ -24,8 +24,11 @@ import type { ScenarioHistoricalRequest, ScenarioHistoricalResponse } from '../t
 import { checkedComparisonResponse } from '../utils/scenarioReplayComparison';
 import type { AdvisoryPaperBinding, AdvisoryRequest, AdvisorySelection } from '../types/advisory';
 import { advisoryByteLimit, advisoryFingerprint, checkedAdvisoryResponse } from '../utils/advisory';
-import type { MarketUniverseResponse } from '../types/marketUniverse';
-import { checkedMarketUniverse, marketUniverseByteLimit, marketUniverseHttpStatus } from '../utils/marketUniverse';
+import type { DiscoveryPageRequest, MarketUniverseResponse, ScopedMarketPageRequest } from '../types/marketUniverse';
+import {
+  checkedMarketNamespacePage, checkedMarketUniverse, checkedScopedMarketPage, marketUniverseByteLimit,
+  marketUniverseHttpStatus, scopedMarketPageByteLimit,
+} from '../utils/marketUniverse';
 import type { GeneralizedPaperResult, PaperAdmission, PaperBinding, PaperProposal } from '../types/generalizedPaper';
 import { checkedPaperAdmission, checkedPaperResult, paperAdmissionHttpStatus, paperResponseByteLimit } from '../utils/generalizedPaper';
 import { assetPaperReasonText } from '../types/generalizedPaper';
@@ -100,6 +103,26 @@ export async function readHistoricalJson(response:Response, limit=64_000_000):Pr
     throw error;
   }
   finally{reader.releaseLock();}
+}
+async function discoveryPage(
+  resource: 'namespaces' | 'markets', request: DiscoveryPageRequest | ScopedMarketPageRequest, signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ page_size: String(request.pageSize) });
+  if (request.network) query.set('network', request.network);
+  if (request.cursor) query.set('cursor', request.cursor);
+  if (request.expectedGenerationId) query.set('expected_generation_id', request.expectedGenerationId);
+  if ('dex' in request) {
+    query.set('dex', request.dex);
+    if (request.inventoryGenerationId) query.set('inventory_generation_id', request.inventoryGenerationId);
+  }
+  const response = await fetch(`${API}/market-universe/${resource}?${query}`, {
+    method: 'GET', cache: 'no-store', signal,
+  });
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('Scoped market discovery returned an unexpected status.');
+  }
+  return readHistoricalJson(response, scopedMarketPageByteLimit);
 }
 async function historicalRequest<T>(path:string,init?:RequestInit,limit=64_000_000):Promise<T> {
   const response=await fetch(API+path,{...init,headers:{'Content-Type':'application/json'},cache:'no-store'});
@@ -310,6 +333,10 @@ export const api = {
     }
     return result;
   },
+  marketNamespaces: async (request: DiscoveryPageRequest, signal?: AbortSignal) =>
+    checkedMarketNamespacePage(await discoveryPage('namespaces', request, signal), request),
+  scopedMarkets: async (request: ScopedMarketPageRequest, signal?: AbortSignal) =>
+    checkedScopedMarketPage(await discoveryPage('markets', request, signal), request),
   researchMarkets: (signal?: AbortSignal) => request<ResearchMarketCatalog>('/research-markets', {signal}),
   researchPresets: (signal?: AbortSignal) => request<ResearchCatalog>('/research-vault/presets', {signal}),
   researchPreview: (body: ResearchProposal, signal?: AbortSignal) => request<ResearchPreviewResponse>('/research-vault/preview',

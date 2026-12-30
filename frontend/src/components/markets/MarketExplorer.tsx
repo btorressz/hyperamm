@@ -5,7 +5,9 @@ import { generalizedDiscoveryQuery, useGeneralizedMarketSelection } from '../../
 import { marketCatalogDeadline, marketResearchAvailability, marketUniverseKey, matchesMarketResearchHandoff } from '../../utils/marketUniverse';
 import { workspaceHref } from '../../utils/navigation';
 import { useMarketSummaries } from '../../hooks/useMarketSummaries';
+import { useScopedMarketPages } from '../../hooks/useScopedMarketPages';
 import { observedNumber, type MarketSummary } from '../../utils/marketSummaries';
+import type { MarketUniverseEligibility, MarketUniverseMetadata } from '../../types/marketUniverse';
 import { Badge } from '../Badge';
 import { Panel, StatusBanner } from '../TerminalPrimitives';
 
@@ -24,6 +26,14 @@ const sorts = {
   mark_price: 'Mark price',
 } as const;
 type Sort = keyof typeof sorts;
+type ExplorerRow = {
+  record: MarketUniverseMetadata;
+  key: string;
+  fingerprint: string;
+  decision?: MarketUniverseEligibility;
+  research: keyof typeof availabilityLabels;
+  tradingState?: string;
+};
 
 const metadataSources = {
   OFFICIAL_SDK_CORE_META: 'Hyperliquid Core metadata',
@@ -45,18 +55,24 @@ function sourceStatus(row: MarketSummary | undefined, current: boolean, loading:
 }
 
 export function MarketExplorer() {
-  const discovery = useQuery(generalizedDiscoveryQuery);
+  const [dex, setDex] = useState<string | null>('');
+  const researchCatalog = dex === null;
+  const discovery = useQuery({ ...generalizedDiscoveryQuery, enabled: researchCatalog });
+  const scoped = useScopedMarketPages(dex, pageSize);
   const launch = useGeneralizedMarketSelection(state => state.select);
-  const catalog = discovery.data;
+  const catalog = researchCatalog ? discovery.data : undefined;
+  const marketPage = scoped.markets.data;
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState('');
+  const [scopedSelection, setScopedSelection] = useState<{ row: ExplorerRow; generationId: string }>();
   const [launchError, setLaunchError] = useState(false);
   const [sort, setSort] = useState<Sort>('alphabetical');
   const [, tick] = useState(0);
   const catalogDeadline = marketCatalogDeadline(catalog);
   const refreshDiscovery = discovery.refetch;
-  const fresh = !discovery.isError && Date.now() < catalogDeadline;
+  const fresh = researchCatalog ? !discovery.isError && Date.now() < catalogDeadline :
+    !scoped.restartRequired && marketPage?.generation != null;
   useEffect(() => {
     if (!catalogDeadline || discovery.isError) return;
     const check = () => {
@@ -70,34 +86,48 @@ export function MarketExplorer() {
       document.removeEventListener('visibilitychange', check);
     };
   }, [catalogDeadline, discovery.isError, refreshDiscovery]);
-  const records = useMemo(() => {
+  const records = useMemo<ExplorerRow[]>(() => {
+    if (!researchCatalog) return (marketPage?.records ?? []).map(row => ({
+      record: row.metadata, key: marketUniverseKey(row.metadata.identity), fingerprint: row.metadata_fingerprint,
+      research: 'unavailable', tradingState: row.trading_state,
+    }));
     if (!catalog?.catalog) return [];
     return catalog.catalog.records.map((record, index) => ({
       record, key: marketUniverseKey(record.identity), decision: catalog.eligibility[index],
+      fingerprint: catalog.eligibility[index].metadata_fingerprint,
       research: marketResearchAvailability(catalog, index, fresh),
     }));
-  }, [catalog, fresh]);
+  }, [catalog, fresh, marketPage, researchCatalog]);
   const filtered = useMemo(() => {
     const query = filters.search.trim().toLowerCase();
-    return records.filter(({ record, research }) =>
+    const matches = records.filter(({ record, research }) =>
       (!query || [record.source_coin, record.identity.dex || 'core', record.identity.instrument_name]
         .some(value => value.toLowerCase().includes(query))) &&
       (!filters.venue || record.identity.instrument_type === filters.venue) &&
       (!filters.listing || record.listed === (filters.listing === 'listed')) &&
       (!filters.metadata || (fresh && record.metadata_status === 'EXCHANGE_VERIFIED') === (filters.metadata === 'verified')) &&
-      (!filters.research || research === filters.research))
-      .sort((a, b) => a.record.source_coin.localeCompare(b.record.source_coin));
-  }, [records, filters, fresh]);
+      (!filters.research || research === filters.research));
+    return researchCatalog ? matches.sort((a, b) => a.record.source_coin.localeCompare(b.record.source_coin)) : matches;
+  }, [records, filters, fresh, researchCatalog]);
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const current = Math.min(page, pageCount - 1);
-  const visible = filtered.slice(current * pageSize, (current + 1) * pageSize);
-  const detail = records.find(row => row.key === selected);
+  const visible = researchCatalog ? filtered.slice(current * pageSize, (current + 1) * pageSize) : filtered;
+  const scopedSelectedRow = scopedSelection && records.find(row => row.key === scopedSelection.row.key);
+  const scopedSelectionChanged = !!scopedSelection &&
+    ((!!scoped.marketGenerationId && scoped.marketGenerationId !== scopedSelection.generationId) ||
+      (!!scopedSelectedRow && scopedSelectedRow.fingerprint !== scopedSelection.row.fingerprint));
+  useEffect(() => {
+    if (scopedSelectionChanged) setScopedSelection(undefined);
+  }, [scopedSelectionChanged]);
+  const detail = researchCatalog ? records.find(row => row.key === selected) :
+    (!scoped.restartRequired && !scopedSelectionChanged &&
+      scopedSelection?.generationId === scoped.marketGenerationId ? scopedSelection?.row : undefined);
   const requested = detail && !visible.some(row => row.key === selected) ? [...visible, detail] : visible;
   const observations = useMarketSummaries(catalog?.catalog_fingerprint ? {
     catalogFingerprint: catalog.catalog_fingerprint,
     network: catalog.network,
-    markets: requested.map(({ key, record, decision }) => ({
-      key, metadataFingerprint: decision.metadata_fingerprint, universeIndex: record.universe_index, listed: record.listed,
+    markets: requested.map(({ key, record, fingerprint }) => ({
+      key, metadataFingerprint: fingerprint, universeIndex: record.universe_index, listed: record.listed,
     })),
   } : null, fresh);
   const detailSummary = observations.rows.get(selected);
@@ -112,11 +142,37 @@ export function MarketExplorer() {
     setFilters(previous => ({ ...previous, [name]: value }));
     setPage(0);
   }
-  function openResearch(row: (typeof records)[number]) {
+  function changeScope(value: string) {
+    setDex(value === 'research' ? null : value.slice(4));
+    setSelected('');
+    setScopedSelection(undefined);
+    setLaunchError(false);
+    setFilters(emptyFilters);
+    setSort('alphabetical');
+    setPage(0);
+    scoped.resetMarkets();
+  }
+  function restartDiscovery() {
+    setLaunchError(false);
+    if (researchCatalog) {
+      void discovery.refetch();
+    } else {
+      if (scoped.restartRequired) setScopedSelection(undefined);
+      scoped.restart();
+    }
+  }
+  function selectDetails(row: ExplorerRow) {
+    if (researchCatalog) {
+      setSelected(selected === row.key ? '' : row.key);
+    } else if (marketPage?.generation) {
+      setScopedSelection(detail?.key === row.key ? undefined : { row, generationId: marketPage.generation.generation_id });
+    }
+  }
+  function openResearch(row: ExplorerRow) {
     const handoff = {
       key: row.key,
       catalogFingerprint: catalog?.catalog_fingerprint ?? '',
-      metadataFingerprint: row.decision.metadata_fingerprint,
+      metadataFingerprint: row.fingerprint,
     };
     if (discovery.isError || discovery.isFetching || !matchesMarketResearchHandoff(catalog, handoff)) {
       setLaunchError(true);
@@ -126,31 +182,62 @@ export function MarketExplorer() {
     window.location.hash = workspaceHref('paper');
   }
 
+  const namespacePage = scoped.namespaces.data;
+  const inventoryStatus = scoped.inventory.data?.status;
+  const marketLoading = !scoped.restartRequired && (scoped.inventory.isFetching || scoped.markets.isFetching);
+  const refreshing = researchCatalog ? discovery.isFetching : marketLoading;
+  const namespace = dex || 'Core';
+  const scopeNetwork = marketPage?.network ?? namespacePage?.network ?? scoped.inventory.data?.network;
+  const namespaces = namespacePage?.records.filter(row => row.dex !== '') ?? [];
+  const marketCount = marketPage?.total_count;
+  const inventoryCount = namespacePage?.total_count;
+  const unavailable = scoped.markets.isError || marketPage?.status === 'UNAVAILABLE';
+
   return <div className="stack marketExplorer">
     <div className="experienceIntro">
       <div>
         <h1>Market Explorer</h1>
-        <p>Browse Hyperliquid Core and HIP-3 perpetuals. Choose a market to test a hypothetical market-making scenario.</p>
+        <p>Browse Hyperliquid Core and HIP-3 perpetuals. Choose the research catalog to check a market for hypothetical PAPER research.</p>
       </div>
       <div className="explorerCardActions">
-        <button type="button" disabled={discovery.isFetching} onClick={() => {
-          setLaunchError(false);
-          void discovery.refetch();
-        }}>Refresh discovery</button>
-        <button type="button" className="primary" disabled={!fresh || !requested.length || observations.isFetching}
-          onClick={observations.refresh}>Refresh observations</button>
+        <button type="button" disabled={refreshing} onClick={restartDiscovery}>
+          {researchCatalog ? 'Refresh discovery' : 'Restart discovery'}
+        </button>
+        {researchCatalog && <button type="button" className="primary" disabled={!fresh || !requested.length || observations.isFetching}
+          onClick={observations.refresh}>Refresh observations</button>}
       </div>
     </div>
-    <Panel title="Discovered markets" meta={catalog?.network}>
-      <div className="explorerFilters">
-        <label>Market or DEX<input type="search" placeholder="Symbol or DEX" value={filters.search}
-          onChange={event => filter('search', event.target.value)} /></label>
-        <label>Instrument type<select value={filters.venue} onChange={event => filter('venue', event.target.value)}>
-          <option value="">All instruments</option><option value="CORE_PERP">Core</option><option value="HIP3_PERP">HIP-3</option>
+    <Panel title="Discovered markets" meta={researchCatalog ? catalog?.network : scopeNetwork}>
+      <div className="explorerFilters explorerScope">
+        <label>Namespace<select value={researchCatalog ? 'research' : `dex:${dex}`} onChange={event => changeScope(event.target.value)}>
+          <option value="dex:">Core</option>
+          {dex && !namespaces.some(row => row.dex === dex) && <option value={`dex:${dex}`}>{dex}</option>}
+          {namespaces.map(row => <option value={`dex:${row.dex}`} key={row.dex}>
+            {row.dex}{row.status === 'CONFLICT' ? ' (conflicting identity)' : ''}
+          </option>)}
+          <option value="research">All (research catalog)</option>
         </select></label>
-        <label>Listing<select value={filters.listing} onChange={event => filter('listing', event.target.value)}>
+        {!researchCatalog && (scoped.inventoryPage > 1 || scoped.canAdvanceInventory) &&
+          <nav className="explorerPagination" aria-label="Namespace inventory pages">
+            <button type="button" disabled={scoped.inventoryPage === 1 || scoped.restartRequired}
+              onClick={scoped.previousInventory}>Previous namespaces</button>
+            <span role="status">{scoped.namespaces.isFetching ? 'Loading namespaces…' :
+              `Namespace page ${scoped.inventoryPage} · ${inventoryCount == null
+                ? 'Namespace total unknown' : `${inventoryCount.toLocaleString()} namespaces`}`}</span>
+            <button type="button" disabled={!scoped.canAdvanceInventory || scoped.namespaces.isFetching}
+              onClick={scoped.advanceInventory}>Next namespaces</button>
+          </nav>}
+      </div>
+      <div className={researchCatalog ? 'explorerFilters' : 'explorerFilters explorerPageFilters'}>
+        <label>{researchCatalog ? 'Market or DEX' : 'Market on this page'}<input type="search" placeholder="Symbol or DEX" value={filters.search}
+          onChange={event => filter('search', event.target.value)} /></label>
+        {researchCatalog && <label>Instrument type<select value={filters.venue} onChange={event => filter('venue', event.target.value)}>
+          <option value="">All instruments</option><option value="CORE_PERP">Core</option><option value="HIP3_PERP">HIP-3</option>
+        </select></label>}
+        <label>{researchCatalog ? 'Listing' : 'Listing on this page'}<select value={filters.listing} onChange={event => filter('listing', event.target.value)}>
           <option value="">All listings</option><option value="listed">Listed</option><option value="delisted">Delisted</option>
         </select></label>
+        {researchCatalog && <>
         <label>Metadata<select value={filters.metadata} onChange={event => filter('metadata', event.target.value)}>
           <option value="">All metadata</option><option value="verified">Current</option><option value="stale">Stale or unavailable</option>
         </select></label>
@@ -161,30 +248,51 @@ export function MarketExplorer() {
         <label>Sort by<select value={sort} onChange={event => setSort(event.target.value as Sort)}>
           {Object.entries(sorts).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
         </select></label>
+        </>}
         <button type="button" onClick={() => { setFilters(emptyFilters); setPage(0); }}>Clear filters</button>
       </div>
-      <p role="status" aria-live="polite">{discovery.isFetching ? 'Refreshing discovery metadata…' :
-        `${filtered.length.toLocaleString()} of ${records.length.toLocaleString()} discovered markets`}</p>
-      {discovery.isError && <StatusBanner tone="bad">Discovery could not be loaded. Refresh discovery to try again.</StatusBanner>}
-      {!discovery.isError && catalog && !fresh && <StatusBanner>
+      {researchCatalog ? <p role="status" aria-live="polite">{discovery.isFetching ? 'Refreshing discovery metadata…' :
+        `${filtered.length.toLocaleString()} of ${records.length.toLocaleString()} discovered markets`}</p> :
+        <p role="status" aria-live="polite">{marketLoading ? 'Loading scoped discovery…' :
+          `${filtered.length.toLocaleString()} of ${records.length.toLocaleString()} markets on this page · ${marketCount == null
+            ? `Market total for ${namespace} unknown` : `${marketCount.toLocaleString()} total in ${namespace}`}`}</p>}
+      {!researchCatalog && scoped.restartRequired && <StatusBanner tone="bad">
+        Discovery generation expired or is unavailable. Restart discovery to continue.
+      </StatusBanner>}
+      {!researchCatalog && !scoped.restartRequired && <>
+        {(scoped.namespaces.isError || namespacePage?.status === 'UNAVAILABLE' || inventoryStatus === 'UNAVAILABLE') &&
+          <StatusBanner>Namespace inventory unavailable. The total number of namespaces is unknown.</StatusBanner>}
+        {(namespacePage?.status === 'PARTIAL' || inventoryStatus === 'PARTIAL') &&
+          <StatusBanner>Namespace inventory is partial. Other namespaces may be missing.</StatusBanner>}
+        {unavailable && <StatusBanner tone="bad">Market metadata for {namespace} is unavailable.</StatusBanner>}
+        {marketPage?.status === 'PARTIAL' && marketPage.generation?.records_complete === false &&
+          <StatusBanner>Market discovery for {namespace} is partial. Some records may be missing.</StatusBanner>}
+      </>}
+      {researchCatalog && discovery.isError && <StatusBanner tone="bad">Discovery could not be loaded. Refresh discovery to try again.</StatusBanner>}
+      {researchCatalog && !discovery.isError && catalog && !fresh && <StatusBanner>
         {catalog.availability === 'AVAILABLE' ? 'Catalog evidence expired.' :
           `Discovery is ${catalog.availability.toLowerCase()}.`} Research requires a current catalog.
       </StatusBanner>}
       {launchError && <StatusBanner tone="bad">The selection is out of date. Refresh discovery and select it again.</StatusBanner>}
-      <p className="muted">Hyperliquid public observations are informational. The 24h mark comparison uses the provider’s previous-day reference. Financial sorting covers current observations on this page, in as-reported units.</p>
+      {researchCatalog && <p className="muted">Hyperliquid public observations are informational. The 24h mark comparison uses the provider’s previous-day reference. Financial sorting covers current observations on this page, in as-reported units.</p>}
       {detail && <section className="explorerSelection" aria-label="Selected market details">
         <h3>{detail.record.source_coin} details</h3>
         <dl className="researchDetails">
           <div><dt>Canonical market</dt><dd><code>{detail.key}</code></dd></div>
-          <div><dt>Mark price</dt><dd title={detailCurrent?.mark_price ?? undefined}>{observedNumber(detailCurrent?.mark_price)}</dd></div>
-          <div><dt>Funding / hour</dt><dd>{observedNumber(detailCurrent?.funding_rate, '%')}</dd></div>
-          <div><dt>Funding interval</dt><dd>1 hour</dd></div>
+          {researchCatalog && <>
+            <div><dt>Mark price</dt><dd title={detailCurrent?.mark_price ?? undefined}>{observedNumber(detailCurrent?.mark_price)}</dd></div>
+            <div><dt>Funding / hour</dt><dd>{observedNumber(detailCurrent?.funding_rate, '%')}</dd></div>
+            <div><dt>Funding interval</dt><dd>1 hour</dd></div>
+          </>}
           <div><dt>Observed metadata</dt><dd><time dateTime={detail.record.observed_at}>{detail.record.observed_at}</time></dd></div>
           <div><dt>Metadata source</dt><dd>{metadataSources[detail.record.metadata_source] ?? 'Unavailable'}</dd></div>
-          <div><dt>Catalog fingerprint</dt><dd><code>{catalog?.catalog_fingerprint}</code></dd></div>
+          {researchCatalog ? <div><dt>Catalog fingerprint</dt><dd><code>{catalog?.catalog_fingerprint}</code></dd></div> :
+            <div><dt>Discovery generation</dt><dd><code>{scopedSelection?.generationId}</code></dd></div>}
           <div><dt>Size precision</dt><dd>{detail.record.sz_decimals} decimals</dd></div>
           <div><dt>Metadata status</dt><dd>{fresh ? detail.record.metadata_status : 'STALE'}</dd></div>
-          <div><dt>Metadata fingerprint</dt><dd><code>{detail.decision.metadata_fingerprint}</code></dd></div>
+          <div><dt>Metadata fingerprint</dt><dd><code>{detail.fingerprint}</code></dd></div>
+          {detail.tradingState && <div><dt>Reported trading state</dt><dd>{detail.tradingState.replaceAll('_', ' ').toLowerCase()}</dd></div>}
+          {researchCatalog && <>
           <div><dt>Observation status</dt><dd>{sourceStatus(detailSummary, !!detailCurrent, discovery.isFetching || observations.isFetching, fresh, observations.error)}</dd></div>
           <div><dt>Observation source</dt><dd>Hyperliquid public Info · metaAndAssetCtxs</dd></div>
           {detailSummary?.observed_at && <div><dt>Server receipt time</dt><dd><time dateTime={detailSummary.observed_at}>{detailSummary.observed_at}</time></dd></div>}
@@ -196,10 +304,12 @@ export function MarketExplorer() {
           <div><dt>Mark / oracle basis</dt><dd>Unavailable · compatible denominations unverified</dd></div>
           {detailSummary?.observation_fingerprint && <div><dt>Observation fingerprint</dt><dd><code>{detailSummary.observation_fingerprint}</code></dd></div>}
           {!!detailSummary?.limitations.length && <div><dt>Source limitations</dt><dd>{detailSummary.limitations.join(' · ')}</dd></div>}
-          <div><dt>Discovery decision</dt><dd>{detail.decision.reason.replaceAll('_', ' ').toLowerCase()}</dd></div>
+          <div><dt>Discovery decision</dt><dd>{detail.decision?.reason.replaceAll('_', ' ').toLowerCase()}</dd></div>
+          </>}
         </dl>
       </section>}
-      {filtered.length === 0 && !discovery.isFetching && !discovery.isError && <p>
+      {filtered.length === 0 && !refreshing &&
+        (researchCatalog ? !discovery.isError : marketPage != null && !unavailable && !scoped.restartRequired) && <p>
         {records.length ? 'No markets match your filters.' : 'No market records are available.'}
       </p>}
       <div className="explorerCards">
@@ -215,7 +325,7 @@ export function MarketExplorer() {
               <h3>{record.source_coin}</h3><Badge tone={core ? 'blue' : 'neutral'}>{core ? 'Core' : 'HIP-3'}</Badge>
             </div>
             <p className="explorerContext">{record.identity.dex || 'Core'} · {record.identity.network === 'MAINNET' ? 'Mainnet' : 'Testnet'} · {record.listed ? 'Listed' : 'Delisted'}</p>
-            <dl className="explorerMetrics">
+            {researchCatalog && <><dl className="explorerMetrics">
               <div className="explorerMark"><dt>Mark price</dt><dd title={live?.mark_price ?? undefined}>{observedNumber(live?.mark_price)}</dd></div>
               <div><dt>vs. previous-day ref.</dt><dd>{live?.mark_change_vs_previous_day_percent == null ? 'Unavailable' :
                 `${observedNumber(live.mark_change_vs_previous_day_percent)}%`}</dd></div>
@@ -225,24 +335,31 @@ export function MarketExplorer() {
             </dl>
             <p className="explorerObservation"><Badge tone={live ? 'good' : 'neutral'}>{status}</Badge>
               {age !== null && <span>Public Info · {age}s ago</span>}
-            </p>
-            <p className="explorerContext">{metadataSources[record.metadata_source] ?? 'Metadata unavailable'} · {fresh ? 'Current' : 'Stale'}<br />
-              {availabilityLabels[research]}</p>
+            </p></>}
+            <p className="explorerContext">{metadataSources[record.metadata_source] ?? 'Metadata unavailable'} · {
+              fresh && record.metadata_status === 'EXCHANGE_VERIFIED' ? 'Current' : 'Stale'}<br />
+              {researchCatalog ? availabilityLabels[research] : 'Metadata only'}</p>
             <div className="explorerCardActions">
-              <button type="button" aria-label={`Details for ${record.source_coin}`} aria-pressed={selected === key}
-                onClick={() => setSelected(selected === key ? '' : key)}>Details</button>
-              <button type="button" className="primary" aria-label={`Open Research for ${record.source_coin}`}
+              <button type="button" aria-label={`Details for ${record.source_coin}`} aria-pressed={detail?.key === key}
+                disabled={!researchCatalog && scoped.restartRequired} onClick={() => selectDetails(row)}>Details</button>
+              {researchCatalog && <button type="button" className="primary" aria-label={`Open Research for ${record.source_coin}`}
                 disabled={discovery.isFetching || research !== 'check-required'}
-                onClick={() => openResearch(row)}>Open Research</button>
+                onClick={() => openResearch(row)}>Open Research</button>}
             </div>
           </article>;
         })}
       </div>
-      {pageCount > 1 && <nav className="explorerPagination" aria-label="Market results pages">
+      {researchCatalog && pageCount > 1 && <nav className="explorerPagination" aria-label="Market results pages">
         <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous</button>
         <span role="status">Page {current + 1} of {pageCount}</span>
         <button type="button" disabled={current + 1 === pageCount} onClick={() => setPage(current + 1)}>Next</button>
       </nav>}
+      {!researchCatalog && (scoped.marketPage > 1 || scoped.canAdvanceMarkets) &&
+        <nav className="explorerPagination" aria-label="Market results pages">
+          <button type="button" disabled={scoped.marketPage === 1 || scoped.restartRequired} onClick={scoped.previousMarkets}>Previous</button>
+          <span role="status">Page {scoped.marketPage}{marketCount == null ? '' : ` of ${Math.max(1, Math.ceil(marketCount / pageSize))}`}</span>
+          <button type="button" disabled={!scoped.canAdvanceMarkets || marketLoading} onClick={scoped.advanceMarkets}>Next</button>
+        </nav>}
     </Panel>
   </div>;
 }

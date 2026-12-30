@@ -50,7 +50,8 @@ class ProviderWaiters:
 
     def retire(self):
         self.cancelled.set()
-        self._budget.wake()
+        if self._budget is not None:
+            self._budget.wake()
 
     @contextmanager
     def waiting(self):

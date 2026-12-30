@@ -137,6 +137,12 @@
   margin-inline: 14px;
 }
 .marketExplorer .explorerFilters { margin-top: 14px; }
+.marketExplorer .explorerScope { grid-template-columns: minmax(0, 215px) 1fr; }
+.explorerScope .explorerPagination { justify-content: start; margin: 0; }
+.marketExplorer .explorerPageFilters { grid-template-columns: minmax(0, 260px) minmax(0, 215px) auto; justify-content: start; }
+@media (max-width: 650px) {
+  .marketExplorer :is(.explorerScope, .explorerPageFilters) { grid-template-columns: minmax(0, 1fr); justify-content: stretch; }
+}
 .marketExplorer .explorerCards:last-child, .marketExplorer .explorerPagination { margin-bottom: 14px; }
 .guidedPaper { padding: 12px; }
 

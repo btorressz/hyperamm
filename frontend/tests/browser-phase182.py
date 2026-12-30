@@ -12,7 +12,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def fixture_app(cache_seconds=60, *, audit4_hd=False):
+def fixture_app(cache_seconds=60, *, audit4_hd=False, scoped_explorer=False):
     from app.main import app
     from app.agents.advisory_coordinator import AdvisoryCoordinator
     from app.market_data.advisory_market_observations import _epoch_ms
@@ -23,6 +23,9 @@ def fixture_app(cache_seconds=60, *, audit4_hd=False):
 
     def provider(method, dex, deadline):
         if method == "perpDexs":
+            if scoped_explorer:
+                return [None, {"name": "broken"}, *({"name": f"wide{index:02d}"} for index in range(65)),
+                        {"name": "xyz"}, {"name": "malformed:namespace"}]
             return [None, {"name": "xyz"}, {"name": "missing"}, *([{"name": "io"}] if audit4_hd else [])]
         if method == "spotMeta":
             return {"tokens": [{"index": 0, "name": "USDC", "isCanonical": True,
@@ -30,6 +33,10 @@ def fixture_app(cache_seconds=60, *, audit4_hd=False):
                                {"index": 1, "name": "USDC", "tokenId": "0x00000000000000000000000000000001"}]}
         def row(name, size, mode="strictIsolated"):
             return {"name": name, "szDecimals": size, "marginMode": mode, "marginTableId": 10, "maxLeverage": 10}
+        if scoped_explorer and dex == "broken":
+            raise DiscoveryFailure("NETWORK_ERROR")
+        if scoped_explorer and dex.startswith("wide"):
+            return {"universe": [row(f"{dex}:MARKET", 3)], "collateralToken": 1}
         if dex == "missing":
             return {"universe": [row("missing:GOLD", 3)]}
         if dex == "io" and audit4_hd:
@@ -1070,6 +1077,7 @@ async def browser_audit4_check(chromium, set_backend):
             await stop.click()
         assert (await stop_response.value).ok
         await route("markets")
+        await main.get_by_role("combobox", name="Namespace").select_option("research")
         await expect(main.get_by_role("heading", name="xyz:GOLD", exact=True)).to_be_visible()
         await route("simulation/paper")
         await expect(main.get_by_text("Discovery metadata expired.", exact=False)).to_be_visible(timeout=20000)

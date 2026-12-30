@@ -3,7 +3,8 @@ const test = require('node:test');
 const path = require('node:path');
 const load = name => require(path.join(process.env.TERMINAL_TEST_BUILD, name));
 const { api } = load('api/client.js');
-const { checkedMarketUniverse, marketUniverseKey, marketCatalogDeadline, marketResearchAvailability, matchesMarketResearchHandoff } = load('utils/marketUniverse.js');
+const { checkedMarketUniverse, checkedMarketNamespacePage, checkedScopedMarketPage, marketUniverseKey,
+  marketCatalogDeadline, marketResearchAvailability, matchesMarketResearchHandoff } = load('utils/marketUniverse.js');
 const { researchMarketIds } = load('utils/researchMarkets.js');
 
 const contract_version = 'phase180b-v2';
@@ -163,4 +164,77 @@ test('Explorer handoff keeps same-symbol Core and HIP-3 records and networks dis
   assert.equal(marketResearchAvailability(catalog, -1, true), 'unsupported');
   assert.equal(marketResearchAvailability(catalog, 1, true), 'unsupported');
   assert.equal(marketResearchAvailability(catalog, 2, false), 'unavailable');
+});
+
+const scopedVersion = 'phase2001-v1';
+const inventoryGenerationId = 'a'.repeat(32);
+const marketGenerationId = 'b'.repeat(32);
+const scopedFields = {
+  schema_version: scopedVersion, ...discoveryOnly, network: 'MAINNET', error: null,
+  status: 'PARTIAL', page_complete: true, next_cursor: null,
+};
+const generationFields = {
+  schema_version: scopedVersion, network: 'MAINNET', inventory_generation_id: inventoryGenerationId,
+  inventory_complete: false, created_at: observed_at, expires_at: evaluated_at,
+};
+
+function scopedMarkets() {
+  return {
+    ...scopedFields, qualified_count: 1, total_count: 1,
+    generation: {
+      ...generationFields, generation_id: marketGenerationId,
+      scope: 'NAMESPACE_METADATA', dex: 'xyz', records_complete: true, namespace_metadata_complete: true,
+    },
+    records: [{ metadata: available().catalog.records[2], metadata_fingerprint: digest, trading_state: 'UNKNOWN', changes: [] }],
+  };
+}
+
+test('Phase 20 keeps partial inventory, namespace coverage and page completeness distinct', () => {
+  const page = checkedMarketNamespacePage({
+    ...scopedFields, total_count: null, qualified_count: 0, next_cursor: 'opaque-token',
+    generation: {
+      ...generationFields, generation_id: inventoryGenerationId,
+      scope: 'NAMESPACE_INVENTORY', dex: null, records_complete: false, namespace_metadata_complete: null,
+    },
+    records: [{ dex: 'xyz', instrument_type: 'HIP3_PERP', provider_index: 4, status: 'AWAITING_QUALIFICATION' }],
+  }, { pageSize: 1 });
+  assert.equal(page.generation.inventory_complete, false);
+  assert.equal(page.total_count, null);
+  assert.equal(page.page_complete, true);
+  assert.equal(page.next_cursor, 'opaque-token');
+  const marketPage = checkedScopedMarketPage(scopedMarkets(), { dex: 'xyz', pageSize: 12, inventoryGenerationId });
+  assert.equal(marketPage.status, 'PARTIAL');
+  assert.equal(marketPage.generation.records_complete, true);
+  assert.equal(marketPage.total_count, 1);
+});
+
+test('Phase 20 scoped pages validate exact scope and preserve generation restart evidence', () => {
+  const request = { dex: 'xyz', pageSize: 12, network: 'MAINNET', inventoryGenerationId,
+    expectedGenerationId: marketGenerationId };
+  const page = scopedMarkets();
+  for (const selection of [{ ...request, dex: '' }, { ...request, network: 'TESTNET' },
+    { ...request, expectedGenerationId: inventoryGenerationId }]) {
+    assert.throws(() => checkedScopedMarketPage(page, selection), /Invalid or unsupported/);
+  }
+  assert.throws(() => checkedScopedMarketPage({ ...page, paper_research_eligible: true }, request), /Invalid or unsupported/);
+  assert.equal(checkedScopedMarketPage({
+    ...page, status: 'RESTART_REQUIRED', generation: null, page_complete: false, total_count: null,
+    error: 'GENERATION_EXPIRED', qualified_count: 0, records: [],
+  }, request).status, 'RESTART_REQUIRED');
+});
+
+test('Phase 20 client issues an abortable, generation-bound discovery GET', async t => {
+  const signal = new AbortController().signal;
+  const mock = t.mock.method(globalThis, 'fetch', () => new Response(JSON.stringify(scopedMarkets())));
+  const page = await api.scopedMarkets({ dex: 'xyz', pageSize: 12, inventoryGenerationId, cursor: 'opaque-token',
+    expectedGenerationId: marketGenerationId }, signal);
+  assert.equal(page.records[0].metadata.source_coin, 'xyz:BTC');
+  const [route, init] = mock.mock.calls[0].arguments;
+  const url = new URL(route, 'http://localhost');
+  assert.equal(url.pathname, '/api/v1/market-universe/markets');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    page_size: '12', dex: 'xyz', inventory_generation_id: inventoryGenerationId, cursor: 'opaque-token',
+    expected_generation_id: marketGenerationId,
+  });
+  assert.deepEqual(init, { method: 'GET', cache: 'no-store', signal });
 });

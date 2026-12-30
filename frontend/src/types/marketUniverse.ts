@@ -63,3 +63,58 @@ export interface MarketUniverseResponse extends Versioned, ReadOnlyDiscovery {
   error: MarketUniverseError | null;
   limitations: ['METADATA_ONLY', 'NO_PAPER_RESEARCH', 'NO_EXECUTION'];
 }
+
+export type ScopedDiscoveryStatus = 'AVAILABLE' | 'PARTIAL' | 'UNAVAILABLE' | 'RESTART_REQUIRED';
+
+export interface ScopedMarketGeneration {
+  schema_version: 'phase2001-v1';
+  generation_id: string;
+  inventory_generation_id: string | null;
+  network: MarketUniverseNetwork;
+  scope: 'NAMESPACE_INVENTORY' | 'NAMESPACE_METADATA';
+  dex: string | null;
+  created_at: string;
+  expires_at: string;
+  inventory_complete: boolean;
+  namespace_metadata_complete: boolean | null;
+  records_complete: boolean;
+}
+
+export interface ScopedMarketPage<Row> extends ReadOnlyDiscovery {
+  schema_version: 'phase2001-v1';
+  status: ScopedDiscoveryStatus;
+  network: MarketUniverseNetwork;
+  generation: ScopedMarketGeneration | null;
+  records: Row[];
+  next_cursor: string | null;
+  total_count: number | null;
+  qualified_count: number;
+  page_complete: boolean;
+  error: string | null;
+}
+
+export interface MarketNamespace {
+  dex: string;
+  provider_index: number;
+  status: 'AWAITING_QUALIFICATION' | 'CONFLICT';
+  instrument_type: MarketUniverseIdentity['instrument_type'];
+}
+
+export interface ScopedMarketRecord {
+  metadata: MarketUniverseMetadata;
+  metadata_fingerprint: string;
+  trading_state: 'UNKNOWN' | 'DELISTED' | 'HALTED' | 'PAUSED';
+  changes: string[];
+}
+
+export interface DiscoveryPageRequest {
+  pageSize: number;
+  network?: MarketUniverseNetwork;
+  cursor?: string;
+  expectedGenerationId?: string;
+}
+
+export interface ScopedMarketPageRequest extends DiscoveryPageRequest {
+  dex: string;
+  inventoryGenerationId?: string;
+}

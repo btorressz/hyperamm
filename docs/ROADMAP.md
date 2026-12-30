@@ -47,7 +47,9 @@
 | 19.2 | MERGED PR #112 · UNSIGNED FIXTURES | Separate venue-intent journal, write-ahead fences, account inventory quarantine and redacted risk API. [Acceptance](PHASE19_2_ACCEPTANCE.md) |
 | 19.3 | MERGED PR #113 · LOCAL VAULT | Versioned integrity manifests, explicit legacy validation and upgrade, bounded append-only retention, reproducibility and restart checks. [Acceptance](PHASE19_3_ACCEPTANCE.md) |
 | 19.4 | MERGED PR #114 | Coordinated offline backup, strict readback, staged restore, read-only recovery mode, and same-schema upgrade and rollback review. Promotion remains manual offline review. [Runbook](PHASE19_RECOVERY_RUNBOOK.md) · [Acceptance](PHASE19_4_ACCEPTANCE.md) |
-| 19.5 | DRAFT REVIEW | Independent Linux fault and restart checks, combined three-store lifecycle, parity and read-only review. [Phase 19 disposition](PHASE19_ACCEPTANCE.md) |
+| 19.5 | MERGED PR #115 | Independent Linux fault and restart checks, combined three-store lifecycle, parity and read-only review. [Phase 19 disposition](PHASE19_ACCEPTANCE.md) |
+| 20.0 and 20.1 | DRAFT REVIEW | Official namespace inventory, bounded generations and server pagination, lazy metadata qualification and scoped Market Explorer browsing. [Architecture](PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](PHASE20_0_1_ACCEPTANCE.md) |
+| 20.2 and 20.3 | PLANNED | Capability qualification and expanded observations can build on scoped identities, metadata provenance and explicit freshness. |
 
 ## Phase 6 extension points
 

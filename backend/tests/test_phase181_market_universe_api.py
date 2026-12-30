@@ -62,6 +62,61 @@ async def test_unsupported_http_methods_never_collect(route, method):
     assert not provider.calls
 
 
+async def test_scoped_routes_share_the_generation_without_building_a_research_catalog(route):
+    client, provider = route
+    inventory_response = await client.get(f"{URL}/namespaces")
+    inventory = inventory_response.json()
+    assert inventory_response.is_success and inventory_response.headers["Cache-Control"] == "no-store"
+    assert inventory["status"] == "AVAILABLE" and inventory["network"] == "TESTNET"
+    assert [record["dex"] for record in inventory["records"]] == ["", "abc", "xyz"]
+    assert provider.calls == [("perpDexs", "")]
+
+    scope = {"dex": "xyz", "inventory_generation_id": inventory["generation"]["generation_id"]}
+    first_response = await client.get(f"{URL}/markets", params=scope | {"page_size": 1})
+    first = first_response.json()
+    continuation = scope | {"page_size": 1, "cursor": first["next_cursor"],
+                            "expected_generation_id": first["generation"]["generation_id"]}
+    second_response = await client.get(f"{URL}/markets", params=continuation)
+    second = second_response.json()
+    selected_response = await client.get(f"{URL}/metadata", params=scope | {"instrument_name": "BTC"})
+    selected = selected_response.json()
+    assert [page["records"][0]["metadata"]["source_coin"] for page in (first, second)] == ["xyz:BTC", "xyz:Gold"]
+    assert first["generation"] == second["generation"] == selected["generation"]
+    assert second["next_cursor"] is None and selected["record"] == first["records"][0]
+    assert all(response.is_success and response.headers["Cache-Control"] == "no-store"
+               for response in (first_response, second_response, selected_response))
+    assert all(item["read_only"] and item["authority"] == "NONE"
+               and not item["paper_research_eligible"] and not item["execution_eligible"]
+               and "catalog_fingerprint" not in item for item in (inventory, first, second, selected))
+    assert provider.calls == [("perpDexs", ""), ("meta", "xyz")]
+    assert (await client.get(f"{URL}/markets", params=continuation | {"dex": "abc"})).json()["error"] == "INVALID_CURSOR"
+    fingerprint = first["generation"]["source_fingerprint"]
+    risk_response = await client.get(f"{URL}/risk-evidence", params={
+        "network": "TESTNET", "instrument_type": "HIP3_PERP", "dex": "xyz", "instrument_name": "BTC",
+        "catalog_fingerprint": fingerprint,
+    })
+    assert risk_response.status_code == 409
+
+
+@pytest.mark.parametrize(("path", "params"), [
+    ("namespaces", {"page_size": 101}), ("namespaces", {"provider_url": "https://untrusted.invalid"}),
+    ("markets", {"dex": "a:b"}), ("markets", {"inventory_generation_id": "invalid"}),
+    ("metadata", {"instrument_name": "xyz:BTC"}),
+])
+async def test_scoped_queries_reject_invalid_inputs_before_provider_admission(route, path, params):
+    client, provider = route
+    assert (await client.get(f"{URL}/{path}", params=params)).status_code == 422
+    assert not provider.calls
+
+
+async def test_scoped_head_never_collects(route):
+    client, provider = route
+    for path in ("namespaces", "markets", "metadata?instrument_name=BTC", "risk-evidence"):
+        response = await client.head(f"{URL}/{path}")
+        assert response.status_code == 405 and response.headers["Allow"] == "GET"
+    assert not provider.calls
+
+
 @pytest.mark.parametrize(("failure", "expected"), [
     ("RATE_LIMITED", 429), ("TIMEOUT", 504), ("FORBIDDEN", 503), ("NETWORK_MISMATCH", 503),
     ("CATALOG_CAPACITY", 503), ("SDK_UNAVAILABLE", 503), ("CLEANUP_ERROR", 503),

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
+from collections.abc import Mapping
 from contextlib import nullcontext
 import json
 import logging
@@ -9,9 +11,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
+from secrets import token_bytes
 from threading import Event
 from time import monotonic
+from types import MappingProxyType
 from typing import Callable, Literal
+from uuid import uuid4
 
 from pydantic import Field, field_validator, model_validator
 from requests import Request
@@ -25,6 +30,7 @@ from app.market_data.market_risk_metadata import (
 from app.market_data.market_universe_contracts import (
     MAX_CATALOG_RECORDS,
     DiscoveryEligibility,
+    FailureCode,
     MarketInstrumentIdentity,
     MarketUniverseCatalog,
     MarketUniverseEvidence,
@@ -34,6 +40,13 @@ from app.market_data.market_universe_contracts import (
     _strict_bool,
     evaluate_discovery,
 )
+from app.market_data.market_universe_scopes import (
+    DEFAULT_PAGE_SIZE, MAX_INVENTORY_NAMESPACES, MAX_PAGE_SIZE, SCOPED_SCHEMA_VERSION,
+    Cursor, DiscoveryGeneration, InventoryIssues, NamespaceInventoryPage, NamespaceInventoryRecord,
+    ScopedFinancialMetadata, ScopedMarketLookup, ScopedMarketPage, ScopedMarketRecord,
+    decode_cursor, encode_cursor,
+)
+from app.simulation.models import stable_fingerprint
 
 log = logging.getLogger(__name__)
 MAX_NAMESPACES = 64  # Includes Core.
@@ -45,13 +58,12 @@ REFRESH_TIMEOUT = 15.0
 CACHE_SECONDS = 60
 RATE_LIMIT_BACKOFF = 30
 RESPONSE_VERSION = "phase181-v1"
+MAX_SCOPED_ACQUISITIONS = 6
+MAX_SCOPED_WAITERS = 48
+MAX_SCOPED_GENERATIONS = 16
+MAX_SCOPED_RECORDS = 3 * MAX_CATALOG_RECORDS
+SCOPED_FAILURE_SECONDS = 5
 
-FailureCode = Literal[
-    "DISABLED", "CLOSED", "TIMEOUT", "RATE_LIMITED", "FORBIDDEN", "UPSTREAM_ERROR",
-    "NETWORK_ERROR", "SDK_UNAVAILABLE", "CLEANUP_ERROR", "MISSING_METADATA",
-    "INVALID_DATA", "NETWORK_MISMATCH", "NAMESPACE_CONFLICT", "UNSUPPORTED_METADATA",
-    "RESPONSE_TOO_LARGE", "CATALOG_CAPACITY",
-]
 Availability = Literal["AVAILABLE", "PARTIAL", "STALE", "UNAVAILABLE", "DISABLED"]
 
 
@@ -197,6 +209,8 @@ class OfficialMetadataClient:
         return self._send(session, path, payload, deadline, deadline - monotonic())
 
     def _send(self, session, path, payload, deadline, remaining):
+        if self.cancel is not None and self.cancel.is_set():
+            raise DiscoveryFailure("CLOSED")
         if remaining <= 0:
             raise DiscoveryFailure("TIMEOUT")
         url = self.endpoint + path
@@ -226,6 +240,8 @@ class OfficialMetadataClient:
             read = getattr(response.raw, "read1", None) or response.raw.read
             body = bytearray()
             while True:
+                if self.cancel is not None and self.cancel.is_set():
+                    raise DiscoveryFailure("CLOSED")
                 if monotonic() >= deadline:
                     raise DiscoveryFailure("TIMEOUT")
                 chunk = read(min(65536, MAX_PROVIDER_BYTES + 1 - len(body)))
@@ -323,6 +339,125 @@ def normalize_metadata(raw, *, network: Network, dex: str,
     return tuple(records)
 
 
+def _scope_inventory(raw, network):
+    if not isinstance(raw, list) or not raw or raw[0] is not None:
+        raise DiscoveryFailure("INVALID_DATA")
+    if len(raw) > MAX_INVENTORY_NAMESPACES:
+        raise DiscoveryFailure("CATALOG_CAPACITY")
+    entries = {"": NamespaceInventoryRecord(
+        dex="", instrument_type="CORE_PERP", provider_index=0, status="AWAITING_QUALIFICATION",
+    )}
+    malformed = duplicate = 0
+    for index, row in enumerate(raw[1:], 1):
+        try:
+            dex = row["name"]
+            if row.get("network", network) != network:
+                raise ValueError("namespace network mismatch")
+            identity = MarketInstrumentIdentity(network=network, instrument_type="HIP3_PERP",
+                                                dex=dex, instrument_name="0")
+        except (KeyError, TypeError, ValueError):
+            malformed += 1
+            continue
+        if dex in entries:
+            duplicate += 1
+            entries[dex] = entries[dex].model_copy(update={"status": "CONFLICT"})
+        else:
+            entries[dex] = NamespaceInventoryRecord(dex=identity.dex, instrument_type=identity.instrument_type,
+                                                   provider_index=index, status="AWAITING_QUALIFICATION")
+    return entries, InventoryIssues(malformed=malformed, duplicate=duplicate)
+
+
+def _trading_state(row, listed):
+    if any(field in row and type(row[field]) is not bool for field in ("isHalted", "isPaused")):
+        raise DiscoveryFailure("INVALID_DATA")
+    if not listed:
+        return "DELISTED"
+    halted, paused = row.get("isHalted"), row.get("isPaused")
+    if halted is True:
+        return "HALTED"
+    if paused is True:
+        return "PAUSED"
+    # An absent field or two false flags cannot establish an active market.
+    return "UNKNOWN"
+
+
+def _scope_metadata(raw, *, network, dex, observed_at):
+    records = normalize_metadata(raw, network=network, dex=dex, observed_at=observed_at)
+    observed = normalize_financial_metadata(raw, records, None)
+    entries = {
+        item.identity.instrument_name: ScopedMarketRecord(
+            metadata=item.metadata, metadata_fingerprint=item.metadata_fingerprint,
+            financial=ScopedFinancialMetadata(
+                collateral_token_index=item.collateral_token_index,
+                collateral_status=("UNRESOLVED" if item.collateral_token_index is not None
+                                   else item.collateral_status),
+                margin=item.margin, margin_status=item.margin_status,
+            ),
+            trading_state=_trading_state(raw["universe"][item.metadata.universe_index], item.metadata.listed),
+        )
+        for item in observed
+    }
+    fingerprint = stable_fingerprint({
+        "version": SCOPED_SCHEMA_VERSION,
+        "records": {
+            name: (item.metadata.model_dump(exclude={"observed_at"}), item.financial, item.trading_state)
+            for name, item in entries.items()
+        },
+    })
+    return entries, fingerprint
+
+
+def _metadata_changes(previous, current):
+    if previous is None:
+        return ("NEWLY_LISTED",) if current.metadata.listed else ()
+    return tuple(code for code, match in (
+        ("NEWLY_LISTED", not previous.metadata.listed and current.metadata.listed),
+        ("DELISTED", previous.metadata.listed and not current.metadata.listed),
+        ("ASSET_INDEX_CHANGED", previous.metadata.universe_index != current.metadata.universe_index),
+        ("PRECISION_CHANGED", previous.metadata.sz_decimals != current.metadata.sz_decimals),
+        ("COLLATERAL_CHANGED", (previous.financial.collateral_token_index, previous.financial.collateral_status)
+         != (current.financial.collateral_token_index, current.financial.collateral_status)),
+        ("MARGIN_CHANGED", (previous.financial.margin, previous.financial.margin_status)
+         != (current.financial.margin, current.financial.margin_status)),
+        ("HALTED", current.trading_state == "HALTED" and previous.trading_state != "HALTED"),
+        ("PAUSED", current.trading_state == "PAUSED" and previous.trading_state != "PAUSED"),
+        ("TRADING_STATE_CHANGED", previous.trading_state != current.trading_state
+         and current.trading_state == "UNKNOWN"),
+    ) if match)
+
+
+@dataclass(frozen=True)
+class InventoryGeneration:
+    generation: DiscoveryGeneration | None
+    entries: Mapping[str, NamespaceInventoryRecord]
+    issues: InventoryIssues
+    expires: float
+    error: FailureCode | None = None
+
+    @cached_property
+    def records(self):
+        return tuple(self.entries[name] for name in sorted(self.entries))
+
+
+@dataclass(frozen=True)
+class NamespaceGeneration:
+    generation: DiscoveryGeneration
+    entries: Mapping[str, ScopedMarketRecord]
+    expires: float
+    error: FailureCode | None = None
+
+    @cached_property
+    def records(self):
+        return tuple(self.entries[name] for name in sorted(self.entries))
+
+
+@dataclass(frozen=True)
+class ScopedAcquisition:
+    task: asyncio.Task
+    deadline: float
+    waiters: ProviderWaiters
+
+
 @dataclass(frozen=True)
 class Refresh:
     availability: Availability
@@ -343,6 +478,9 @@ class Snapshot:
     catalog: MarketUniverseCatalog
     financial: dict[str, MarketFinancialObservation] = field(default_factory=dict)
     retired: Event = field(default_factory=Event, compare=False, repr=False)
+    paused: frozenset[str] = frozenset()
+    namespace_indexes: dict[str, int] = field(default_factory=dict)
+    inventory_observed_at: datetime | None = None
 
     @cached_property
     def fingerprint(self) -> str:
@@ -383,27 +521,46 @@ class MarketUniverseDiscovery:
         self._deadline = self._expires = 0.0
         self._failed_attempts = 0
         self._closed = False
+        self._cursor_secret = token_bytes(32)
+        self._inventory: InventoryGeneration | None = None
+        self._scoped_generations: OrderedDict[tuple[str | None, str], NamespaceGeneration] = OrderedDict()
+        self._scoped_acquisitions: dict[tuple[str | None, str | None], ScopedAcquisition] = {}
+        self._scoped_records = 0
+        self._scoped_waiters = 0
+        self._legacy_started_at = None
+        self._legacy_lost_scope_evidence = False
 
-    async def _collect(self, deadline: float) -> tuple[Refresh, Snapshot | None]:
-        def capture(method, dex):
-            raw = client(method, dex, deadline)
-            return raw, self._clock()
-
-        async def get(method, dex=""):
-            if self._closed:
+    async def _get_metadata(self, method, dex, deadline, waiters, transform=None):
+        def capture():
+            if waiters is not None and waiters.cancelled.is_set():
                 raise DiscoveryFailure("CLOSED")
             if monotonic() >= deadline:
                 raise DiscoveryFailure("TIMEOUT")
-            evidence = await asyncio.get_running_loop().run_in_executor(self._pool, capture, method, dex)
-            if monotonic() >= deadline:
-                raise DiscoveryFailure("TIMEOUT")
-            return evidence
+            client = self._client if self._client is not None else OfficialMetadataClient(
+                self.network, budget=self._budget, cancel=waiters.cancelled if waiters else None,
+            )
+            raw = client(method, dex, deadline)
+            observed_at = self._clock()
+            return (transform(raw, observed_at) if transform else raw), observed_at
+
+        if self._closed:
+            raise DiscoveryFailure("CLOSED")
+        if monotonic() >= deadline:
+            raise DiscoveryFailure("TIMEOUT")
+        evidence = await asyncio.get_running_loop().run_in_executor(self._pool, capture)
+        if self._closed or (waiters is not None and waiters.cancelled.is_set()):
+            raise DiscoveryFailure("CLOSED")
+        if monotonic() >= deadline:
+            raise DiscoveryFailure("TIMEOUT")
+        return evidence
+
+    async def _collect(self, deadline: float) -> tuple[Refresh, Snapshot | None]:
+        async def get(method, dex=""):
+            return await self._get_metadata(method, dex, deadline, self._waiters)
 
         try:
-            client = self._client if self._client is not None else OfficialMetadataClient(
-                self.network, budget=self._budget, cancel=self._waiters.cancelled if self._waiters else None)
-            raw, observed_at = await get("perpDexs")
-            dexes = normalize_inventory(raw, self.network)
+            raw_inventory, observed_at = await get("perpDexs")
+            dexes = normalize_inventory(raw_inventory, self.network)
         except Exception as exc:
             return Refresh("UNAVAILABLE", inventory=MetadataCheck(status="FAILED", error=_failure_code(exc))), None
 
@@ -467,8 +624,17 @@ class MarketUniverseDiscovery:
             for dex in dexes
             for observation in normalize_financial_metadata(*financial_inputs[dex], spot_tokens)
         }
+        paused = frozenset(
+            record.identity.stable_key
+            for raw, rows in financial_inputs.values()
+            for record in rows
+            if _trading_state(raw["universe"][record.universe_index], record.listed) in {"HALTED", "PAUSED"}
+        )
+        indexes = {row["name"]: i for i, row in enumerate(raw_inventory[1:], 1)}
+        indexes[""] = 0
         return (Refresh("AVAILABLE", inventory, namespaces, financial_error=financial_error),
-                Snapshot(MarketUniverseCatalog(records=tuple(records)), financial))
+                Snapshot(MarketUniverseCatalog(records=tuple(records)), financial, paused=paused,
+                         namespace_indexes=indexes, inventory_observed_at=inventory.observed_at))
 
     async def _refresh(self, started: float):
         try:
@@ -481,6 +647,10 @@ class MarketUniverseDiscovery:
         now = monotonic()
         if now >= self._deadline:
             result = Refresh("UNAVAILABLE", result.inventory, result.namespaces, "TIMEOUT")
+            snapshot = None
+        if snapshot is not None and (self._legacy_lost_scope_evidence
+                                     or self._legacy_catalog_conflicts(snapshot, assembling=True)):
+            result = Refresh("PARTIAL", result.inventory, result.namespaces, "INVALID_DATA")
             snapshot = None
         if snapshot is not None:
             self._snapshot = snapshot
@@ -526,6 +696,8 @@ class MarketUniverseDiscovery:
             if self._snapshot is not None:
                 self._snapshot.retired.set()
             self._deadline = now + self._refresh_timeout
+            self._legacy_started_at = self._clock()
+            self._legacy_lost_scope_evidence = False
             self._waiters = ProviderWaiters(self._budget) if self._budget is not None else None
             self._task = asyncio.create_task(self._refresh(now), name="market-universe-refresh")
         if self._task is not None and not self._task.done():
@@ -541,11 +713,395 @@ class MarketUniverseDiscovery:
             return self._view(Refresh("UNAVAILABLE", error="CLOSED"), None)
         return self._view(self._refresh_result, self._snapshot)
 
-    def paper_generation(self, fingerprint: str):
+    def _scope_error(self, network):
+        if network != self.network:
+            return "NETWORK_MISMATCH"
+        if self._closed:
+            return "CLOSED"
+        return None if self.enabled else "DISABLED"
+
+    def _active(self, snapshot):
+        if snapshot is None or monotonic() >= snapshot.expires:
+            return False
+        evidence = snapshot.generation
+        return evidence is None or evidence.created_at <= self._clock() < evidence.expires_at
+
+    @staticmethod
+    def _scope_receipt(evidence):
+        return evidence.observed_at or evidence.created_at
+
+    def _scope_relevant(self, scope, assembling):
+        return self._active(scope) or (assembling and scope is not None and scope.generation is not None
+                                       and self._scope_receipt(scope.generation) >= self._legacy_started_at)
+
+    def _note_scope_eviction(self, scope):
+        # A pending legacy refresh must not publish if newer contradictory
+        # evidence might have disappeared before its final comparison.
+        if (self._task is not None and not self._task.done() and scope is not None and scope.generation is not None
+                and self._scope_receipt(scope.generation) >= self._legacy_started_at):
+            self._legacy_lost_scope_evidence = True
+
+    def _legacy_catalog_conflicts(self, snapshot, *, assembling=False):
+        inventory = self._inventory
+        if (self._scope_relevant(inventory, assembling) and inventory.generation is not None
+                and snapshot.inventory_observed_at is not None
+                and inventory.generation.observed_at >= snapshot.inventory_observed_at):
+            if inventory.generation.inventory_complete and inventory.entries.keys() != snapshot.namespace_indexes.keys():
+                return True
+            for dex, ordinal in snapshot.namespace_indexes.items():
+                item = inventory.entries.get(dex)
+                if item is not None and (item.status == "CONFLICT" or item.provider_index != ordinal):
+                    return True
+        # Only compare the newest retained observation of each DEX. Publication
+        # order can differ from source receipt order when the legacy collector is still assembling.
+        latest = {}
+        for scoped in self._scoped_generations.values():
+            if not self._scope_relevant(scoped, assembling):
+                continue
+            evidence = scoped.generation
+            previous = latest.get(evidence.dex)
+            if previous is None or self._scope_receipt(evidence) >= self._scope_receipt(previous.generation):
+                latest[evidence.dex] = scoped
+        for dex, scoped in latest.items():
+            prior = {row.identity.instrument_name: row for row in snapshot.catalog.records
+                     if row.identity.dex == dex}
+            if not prior:
+                continue
+            legacy_observed_at = next(iter(prior.values())).observed_at
+            if self._scope_receipt(scoped.generation) < legacy_observed_at:
+                continue
+            if scoped.error is not None or scoped.entries.keys() != prior.keys():
+                return True
+            for name, row in prior.items():
+                current = scoped.entries[name]
+                known = snapshot.financial.get(row.identity.stable_key)
+                is_paused = current.trading_state in {"HALTED", "PAUSED"}
+                if ((row.universe_index, row.sz_decimals, row.listed) !=
+                        (current.metadata.universe_index, current.metadata.sz_decimals, current.metadata.listed)
+                        or is_paused != (row.identity.stable_key in snapshot.paused)):
+                    return True
+                if known is not None and ((known.collateral_token_index, known.margin, known.margin_status)
+                        != (current.financial.collateral_token_index, current.financial.margin,
+                            current.financial.margin_status)
+                        or ("COLLATERAL_INVALID" in known.issues) != (current.financial.collateral_status == "UNSUPPORTED")):
+                    return True
+        return False
+
+    def _retire_conflicting_catalog(self):
+        snapshot = self._snapshot
+        if snapshot is not None and not snapshot.retired.is_set() and self._legacy_catalog_conflicts(snapshot):
+            snapshot.retired.set()
+            self._expires = 0.0
+
+    def _scope_lifetime(self, observed_at, error=None, inventory=None):
+        now = self._clock()
+        if observed_at is not None and observed_at > now:
+            raise DiscoveryFailure("INVALID_DATA")
+        seconds = (self._cache_seconds if error is None else
+                   RATE_LIMIT_BACKOFF if error == "RATE_LIMITED" else SCOPED_FAILURE_SECONDS)
+        expires_at = (observed_at or now) + timedelta(seconds=seconds)
+        if inventory is not None:
+            expires_at = min(expires_at, inventory.expires_at)
+        return now, expires_at, monotonic() + (expires_at - now).total_seconds()
+
+    @staticmethod
+    def _scope_failure(network, error, response_type):
+        return response_type(
+            network=network, error=error,
+            status="RESTART_REQUIRED" if error in {"GENERATION_EXPIRED", "INVALID_CURSOR"} else "UNAVAILABLE",
+        )
+
+    async def _scoped_acquire(self, key, collect, deadline):
+        if self._closed:
+            return "CLOSED"
+        if self._scoped_waiters >= MAX_SCOPED_WAITERS:
+            return "BUSY"
+        pending = self._scoped_acquisitions.get(key)
+        if pending is None:
+            if monotonic() >= deadline:
+                return "TIMEOUT"
+            if len(self._scoped_acquisitions) >= MAX_SCOPED_ACQUISITIONS:
+                return "BUSY"
+
+            async def acquire():
+                try:
+                    return await collect(deadline, waiters)
+                except Exception as exc:
+                    return _failure_code(exc)
+                finally:
+                    self._scoped_acquisitions.pop(key, None)
+
+            waiters = ProviderWaiters(self._budget)
+            pending = ScopedAcquisition(asyncio.create_task(acquire(), name="market-universe-scope"),
+                                        deadline, waiters)
+            self._scoped_acquisitions[key] = pending
+        self._scoped_waiters += 1
+        try:
+            with pending.waiters.waiting():
+                return await asyncio.wait_for(asyncio.shield(pending.task),
+                                              max(0, min(deadline, pending.deadline) - monotonic()))
+        except TimeoutError:
+            return "TIMEOUT"
+        finally:
+            self._scoped_waiters -= 1
+
+    async def _capture_inventory(self, deadline, waiters):
+        try:
+            (entries, issues), observed_at = await self._get_metadata(
+                "perpDexs", "", deadline, waiters, lambda raw, _: _scope_inventory(raw, self.network),
+            )
+            created_at, expires_at, expires = self._scope_lifetime(observed_at)
+        except Exception as exc:
+            error = _failure_code(exc)
+            if error == "CLOSED":
+                return error
+            _, _, expires = self._scope_lifetime(None, error)
+            self._note_scope_eviction(self._inventory)
+            self._inventory = InventoryGeneration(None, MappingProxyType({}), InventoryIssues(), expires, error)
+            return self._inventory
+        complete = not (issues.malformed or issues.duplicate)
+        fingerprint = stable_fingerprint({
+            "version": SCOPED_SCHEMA_VERSION, "network": self.network, "entries": entries, "issues": issues,
+        })
+        generation_id = uuid4().hex
+        evidence = DiscoveryGeneration(
+            generation_id=generation_id, inventory_generation_id=generation_id,
+            inventory_fingerprint=fingerprint, source_fingerprint=fingerprint, network=self.network,
+            scope="NAMESPACE_INVENTORY", dex=None, created_at=created_at, expires_at=expires_at,
+            observed_at=observed_at, inventory_observed_at=observed_at,
+            lifecycle="ACTIVE" if complete else "INCOMPLETE", inventory_complete=complete,
+            namespace_metadata_complete=None, records_complete=complete,
+        )
+        self._note_scope_eviction(self._inventory)
+        self._inventory = InventoryGeneration(evidence, MappingProxyType(entries), issues, expires)
+        self._retire_conflicting_catalog()
+        return self._inventory
+
+    async def _scope_inventory_snapshot(self, deadline):
+        if self._closed:
+            return "CLOSED"
+        if self._active(self._inventory):
+            if self._budget is not None:
+                self._budget.cache_hit("discovery")
+            return self._inventory
+        captured = await self._scoped_acquire((None, None), self._capture_inventory, deadline)
+        if isinstance(captured, str):
+            return captured
+        if captured is not self._inventory or not self._active(captured):
+            return "GENERATION_EXPIRED"
+        return captured
+
+    def _scope_cursor(self, value, network, scope, dex, page_size):
+        cursor = decode_cursor(value, self._cursor_secret)
+        if cursor is not None and (cursor.network, cursor.scope, cursor.dex, cursor.page_size) == (
+            network, scope, dex, page_size,
+        ):
+            return cursor
+        return None
+
+    def _scope_page(self, snapshot, page_size, offset, response_type, **fields):
+        evidence, records = snapshot.generation, snapshot.records
+        end = offset + page_size
+        continuation = None
+        if end < len(records):
+            continuation = encode_cursor(Cursor(
+                network=evidence.network, scope=evidence.scope, dex=evidence.dex,
+                generation=evidence.generation_id, inventory=evidence.inventory_generation_id,
+                page_size=page_size, offset=end,
+            ), self._cursor_secret)
+        status = ("UNAVAILABLE" if snapshot.error is not None else
+                  "AVAILABLE" if evidence.inventory_complete else "PARTIAL")
+        return response_type(
+            network=self.network, generation=evidence, status=status, records=records[offset:end],
+            next_cursor=continuation, error=snapshot.error,
+            total_count=len(records) if evidence.records_complete else None,
+            qualified_count=len(records) if evidence.namespace_metadata_complete else 0,
+            page_complete=snapshot.error is None, **fields,
+        )
+
+    async def namespace_inventory(self, *, network: Network, page_size: int = DEFAULT_PAGE_SIZE,
+                                  cursor: str | None = None,
+                                  expected_generation_id: str | None = None) -> NamespaceInventoryPage:
+        response_type = NamespaceInventoryPage
+        error = self._scope_error(network)
+        if error is not None:
+            return self._scope_failure(network, error, response_type)
+        if cursor is not None:
+            token = self._scope_cursor(cursor, network, "NAMESPACE_INVENTORY", None, page_size)
+            if token is None or (expected_generation_id is not None and expected_generation_id != token.generation):
+                return self._scope_failure(network, "INVALID_CURSOR", response_type)
+            snapshot = self._inventory
+            if (not self._active(snapshot) or snapshot.generation is None
+                    or snapshot.generation.generation_id != token.generation):
+                return self._scope_failure(network, "GENERATION_EXPIRED", response_type)
+            offset = token.offset
+        elif expected_generation_id is not None:
+            snapshot = self._inventory
+            if (not self._active(snapshot) or snapshot.generation is None
+                    or snapshot.generation.generation_id != expected_generation_id):
+                return self._scope_failure(network, "GENERATION_EXPIRED", response_type)
+            offset = 0
+        else:
+            snapshot = await self._scope_inventory_snapshot(monotonic() + self._refresh_timeout)
+            if isinstance(snapshot, str):
+                return self._scope_failure(network, snapshot, response_type)
+            if snapshot.generation is None:
+                return self._scope_failure(network, snapshot.error, response_type)
+            offset = 0
+        return self._scope_page(snapshot, page_size, offset, response_type, inventory_issues=snapshot.issues)
+
+    async def _capture_namespace(self, deadline, waiters, dex, inventory):
+        try:
+            (entries, fingerprint), observed_at = await self._get_metadata(
+                "meta", dex, deadline, waiters,
+                lambda raw, observed_at: _scope_metadata(raw, network=self.network, dex=dex,
+                                                         observed_at=observed_at),
+            )
+            error = None
+        except Exception as exc:
+            error = _failure_code(exc)
+            if error == "CLOSED":
+                return error
+            entries, fingerprint, observed_at = {}, None, None
+        if inventory is not None and not self._active(inventory):
+            return "GENERATION_EXPIRED"
+        parent = inventory.generation if inventory is not None else None
+        created_at, expires_at, expires = self._scope_lifetime(observed_at, error, parent)
+        if expires_at <= created_at:
+            return "GENERATION_EXPIRED"
+        previous = max((item for item in reversed(self._scoped_generations.values())
+                        if item.generation.dex == dex and item.error is None
+                        and observed_at is not None and self._scope_receipt(item.generation) <= observed_at),
+                       key=lambda item: self._scope_receipt(item.generation), default=None)
+        if previous is not None:
+            entries = {
+                name: record.model_copy(update={"changes": _metadata_changes(previous.entries.get(name), record)})
+                for name, record in entries.items()
+            }
+        evidence = DiscoveryGeneration(
+            generation_id=uuid4().hex, inventory_generation_id=parent.generation_id if parent else None,
+            inventory_fingerprint=parent.inventory_fingerprint if parent else None,
+            inventory_observed_at=parent.observed_at if parent else None,
+            source_fingerprint=fingerprint, network=self.network, scope="NAMESPACE_METADATA", dex=dex,
+            observed_at=observed_at, created_at=created_at, expires_at=expires_at,
+            lifecycle="ACTIVE" if error is None else "INCOMPLETE",
+            inventory_complete=parent is not None and parent.inventory_complete,
+            namespace_metadata_complete=error is None, records_complete=error is None,
+        )
+        snapshot = NamespaceGeneration(evidence, MappingProxyType(entries), expires, error)
+        key = (evidence.inventory_generation_id, dex)
+        previous_key = self._scoped_generations.pop(key, None)
+        if previous_key is not None:
+            self._note_scope_eviction(previous_key)
+            self._scoped_records -= len(previous_key.entries)
+        self._scoped_generations[key] = snapshot
+        self._scoped_records += len(entries)
+        while (len(self._scoped_generations) > MAX_SCOPED_GENERATIONS
+               or self._scoped_records > MAX_SCOPED_RECORDS):
+            _, evicted = self._scoped_generations.popitem(last=False)
+            self._note_scope_eviction(evicted)
+            self._scoped_records -= len(evicted.entries)
+        self._retire_conflicting_catalog()
+        return snapshot
+
+    async def _namespace_snapshot(self, dex, inventory_generation_id, deadline):
+        if self._closed:
+            return "CLOSED"
+        if inventory_generation_id is None:
+            inventory = await self._scope_inventory_snapshot(deadline)
+            if isinstance(inventory, str):
+                return inventory
+            if inventory.generation is None:
+                if dex:
+                    return inventory.error
+                inventory = None  # Core can be qualified independently of unavailable HIP-3 enumeration.
+        else:
+            inventory = self._inventory
+            if (not self._active(inventory) or inventory.generation is None
+                    or inventory.generation.generation_id != inventory_generation_id):
+                return "GENERATION_EXPIRED"
+        actual_id = None
+        if inventory is not None:
+            actual_id = inventory.generation.generation_id
+            entry = inventory.entries.get(dex)
+            if entry is None:
+                return "NAMESPACE_UNAVAILABLE"
+            if entry.status == "CONFLICT":
+                return "NAMESPACE_CONFLICT"
+        key = (actual_id, dex)
+        snapshot = self._scoped_generations.get(key)
+        if self._active(snapshot):
+            if self._budget is not None:
+                self._budget.cache_hit("discovery")
+            return snapshot
+        acquired = await self._scoped_acquire(
+            key, lambda until, waiters: self._capture_namespace(until, waiters, dex, inventory), deadline,
+        )
+        if isinstance(acquired, str):
+            return acquired
+        if self._scoped_generations.get(key) is not acquired or not self._active(acquired):
+            return "GENERATION_EXPIRED"
+        return acquired
+
+    def _expected_namespace(self, dex, inventory_generation_id, expected_generation_id):
+        for snapshot in self._scoped_generations.values():
+            evidence = snapshot.generation
+            if (evidence.generation_id == expected_generation_id and evidence.dex == dex
+                    and (inventory_generation_id is None or evidence.inventory_generation_id == inventory_generation_id)
+                    and self._active(snapshot)):
+                return snapshot
+        return "GENERATION_EXPIRED"
+
+    async def market_page(self, *, network: Network, dex: str = "", inventory_generation_id: str | None = None,
+                          page_size: int = DEFAULT_PAGE_SIZE, cursor: str | None = None,
+                          expected_generation_id: str | None = None) -> ScopedMarketPage:
+        response_type = ScopedMarketPage
+        error = self._scope_error(network)
+        if error is not None:
+            return self._scope_failure(network, error, response_type)
+        if cursor is not None:
+            token = self._scope_cursor(cursor, network, "NAMESPACE_METADATA", dex, page_size)
+            if (token is None or (inventory_generation_id is not None and inventory_generation_id != token.inventory)
+                    or (expected_generation_id is not None and expected_generation_id != token.generation)):
+                return self._scope_failure(network, "INVALID_CURSOR", response_type)
+            snapshot = self._scoped_generations.get((token.inventory, token.dex))
+            if not self._active(snapshot) or snapshot.generation.generation_id != token.generation:
+                return self._scope_failure(network, "GENERATION_EXPIRED", response_type)
+            offset = token.offset
+        else:
+            snapshot = (self._expected_namespace(dex, inventory_generation_id, expected_generation_id)
+                        if expected_generation_id is not None else
+                        await self._namespace_snapshot(dex, inventory_generation_id, monotonic() + self._refresh_timeout))
+            if isinstance(snapshot, str):
+                return self._scope_failure(network, snapshot, response_type)
+            offset = 0
+        return self._scope_page(snapshot, page_size, offset, response_type)
+
+    async def market_metadata(self, *, network: Network, dex: str = "", instrument_name: str,
+                              inventory_generation_id: str | None = None,
+                              expected_generation_id: str | None = None) -> ScopedMarketLookup:
+        response_type = ScopedMarketLookup
+        error = self._scope_error(network)
+        if error is not None:
+            return self._scope_failure(network, error, response_type)
+        snapshot = (self._expected_namespace(dex, inventory_generation_id, expected_generation_id)
+                    if expected_generation_id is not None else
+                    await self._namespace_snapshot(dex, inventory_generation_id, monotonic() + self._refresh_timeout))
+        if isinstance(snapshot, str):
+            return self._scope_failure(network, snapshot, response_type)
+        record = snapshot.entries.get(instrument_name)
+        return response_type(
+            network=network, generation=snapshot.generation, record=record,
+            status=("UNAVAILABLE" if record is None else
+                    "AVAILABLE" if snapshot.generation.inventory_complete else "PARTIAL"),
+            error=snapshot.error or ("MARKET_NOT_FOUND" if record is None else None),
+        )
+
+    def paper_generation(self, fingerprint: str, identity: MarketInstrumentIdentity | None = None):
         """Capture the current generation's deadline and thread-safe validity check."""
         snapshot = self._snapshot
         if (self._closed or snapshot is None or snapshot.retired.is_set()
-                or snapshot.fingerprint != fingerprint):
+                or snapshot.fingerprint != fingerprint or (identity is not None and identity.stable_key in snapshot.paused)):
             return None
         deadline = snapshot.observation_range[0] + timedelta(seconds=self._cache_seconds)
         return deadline, lambda: not snapshot.retired.is_set()
@@ -553,14 +1109,16 @@ class MarketUniverseDiscovery:
     def financial_observation(self, fingerprint: str, identity: MarketInstrumentIdentity):
         """Resolve server-owned financial evidence from the same active catalog."""
         snapshot = self._snapshot
-        if self.paper_generation(fingerprint) is None:
+        if self.paper_generation(fingerprint, identity) is None:
             return None
         return snapshot.financial.get(identity.stable_key)
 
     async def _drain(self):
         try:
+            tasks = [pending.task for pending in self._scoped_acquisitions.values()]
             if self._task is not None:
-                await self._task
+                tasks.append(self._task)
+            await asyncio.gather(*tasks)
         finally:
             await asyncio.to_thread(self._pool.shutdown, wait=True, cancel_futures=True)
 
@@ -568,6 +1126,8 @@ class MarketUniverseDiscovery:
         self._closed = True
         if self._waiters is not None:
             self._waiters.retire()
+        for pending in self._scoped_acquisitions.values():
+            pending.waiters.retire()
         if self._snapshot is not None:
             self._snapshot.retired.set()
         if self._close_task is None:

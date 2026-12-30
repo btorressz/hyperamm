@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased · Phase 19.5 recovery acceptance
+## Unreleased · Phase 20.0 and 20.1 market discovery
+
+- Add bounded namespace inventory, lazy metadata qualification and immutable generation-bound discovery pages for Core and HIP-3.
+- Show scoped coverage, unavailable namespaces and restart requirements in Market Explorer. Research continues to require the authoritative catalog and its existing evidence checks. [Architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
+
+## Phase 19.5 · merged PR #115
 
 - Block writers for overlapping active store roots while preserving verified receipt reads. Allow verified staging and offline review after loss of an original volume.
 - Keep recovered market-metadata reads offline and show read-only research, dataset evidence and emergency Kill in the review terminal. [Acceptance](docs/PHASE19_5_ACCEPTANCE.md)

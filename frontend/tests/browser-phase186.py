@@ -93,7 +93,7 @@ async def run(args, profile, report, extension=None, extra_writes=()):
                     report["axe"].append({"workspace": name, "width": width, **scope})
             await page.set_viewport_size({"width": 1440, "height": 1000})
 
-        if getattr(args, "audit4_hd", False):
+        if getattr(args, "audit4_hd", False) or getattr(args, "scoped_only", False):
             await extension(page, report, choose_mode, capture, passed)
             assert not report["page_errors"], report["page_errors"]
             assert all(url.endswith("/market-universe/market-summaries") for url in writes), writes
@@ -101,6 +101,7 @@ async def run(args, profile, report, extension=None, extra_writes=()):
             await context.close()
             return
 
+        await markets.get_by_role("combobox", name="Namespace").select_option("research")
         await expect(markets.get_by_text("6 of 6 discovered markets")).to_be_visible()
         await expect(markets.get_by_role("heading", name="BTC", exact=True)).to_be_visible()
         await expect(markets.get_by_role("heading", name="xyz:GOLD", exact=True)).to_be_visible()
@@ -297,6 +298,14 @@ async def run(args, profile, report, extension=None, extra_writes=()):
         await nav.get_by_role("link", name="Home", exact=True).click()
         await expect(main.get_by_role("heading", name="Start with a market")).to_be_visible()
         await main.get_by_role("link", name="Explore markets").click()
+        await markets.get_by_role("combobox", name="Namespace").select_option("research")
+        wire = await (await page.request.get(f"{BASE}/api/v1/market-universe")).json()
+        oldest = min(datetime.fromisoformat(record["observed_at"]) for record in wire["catalog"]["records"])
+        remaining = (oldest + timedelta(seconds=wire["max_age_seconds"]) - datetime.now(timezone.utc)).total_seconds()
+        # Give the worker and mode-switch assertions a fresh fixture window on slow hosts.
+        if remaining < 35:
+            await asyncio.sleep(max(0, remaining) + 0.15)
+        await refresh.click()
         await markets.get_by_role("button", name="Open Research for xyz:GOLD").click()
         guided = main.get_by_role("region", name="Guided PAPER research")
         selector = guided.get_by_role("combobox", name="Discovered perpetual")
