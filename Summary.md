@@ -8,6 +8,8 @@ Phase 20.4 and 20.5 extend Generalized PAPER to qualified Core and HIP-3 selecti
 
 Phase 20.6 integrates retained-inventory search, namespace-wide metadata filtering, bounded page observations and selected-market evidence into Market Explorer. Starter, Pro and Institutional share one selection and the existing PAPER entry point. [Explorer acceptance](docs/PHASE20_6_EXPLORER_ACCEPTANCE.md)
 
+Phase 20.7 independently verifies the Phase 20 lifecycle and publishes reproducible, bounded provider coverage. The matrix distinguishes inventory qualification, current observations, hypothetical admission and completion, and separately supported financial evidence. [Market coverage](docs/PHASE20_PERP_COVERAGE_MATRIX.md) · [Final acceptance and Phase 21 handoff](docs/PHASE20_MARKET_ACCEPTANCE.md)
+
 Phase 19.4 merged in PR #114. It adds coordinated local backup, verified staged restore and same-schema upgrade rehearsal. Settings reports each storage domain and the last validated backup. Phase 19.5 merged in PR #115 and exercises the full local recovery workflow, including read-only review and venue quarantine. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Operator runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 
 > **Phase 19.3 · merged in PR #113.** Replay can show whether a local historical dataset has a verified manifest or passed legacy validation. The optional manifest upgrade preserves original bodies and source fingerprints. Restored research results keep their own verified receipts. [Acceptance](docs/PHASE19_3_ACCEPTANCE.md)

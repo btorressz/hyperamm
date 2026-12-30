@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased · Phase 20.6
+## Unreleased · Phase 20.7
+
+- Record bounded public Mainnet and Testnet coverage through production adapters and explicit local PAPER scenarios. Add independent scoped numerical, authority and restart checks. [Coverage matrix](docs/PHASE20_PERP_COVERAGE_MATRIX.md) · [Final acceptance](docs/PHASE20_MARKET_ACCEPTANCE.md)
+
+## Phase 20.6 · merged PR #119
 
 - Search retained namespace names and market metadata across pages, and browse results with generation-bound filters, ordering and coverage counts.
 - Provide responsive results with explicit page observations, selected book and capability decisions, lifecycle and financial-source inspection, and the existing Generalized PAPER handoff. [Explorer acceptance](docs/PHASE20_6_EXPLORER_ACCEPTANCE.md)
