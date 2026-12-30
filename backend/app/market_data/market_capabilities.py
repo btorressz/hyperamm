@@ -12,6 +12,7 @@ from .live_models import Evidence
 from .market_risk_metadata import MarketFinancialObservation, TokenIndex
 from .market_universe_contracts import MarketInstrumentIdentity, UtcDatetime, evaluate_discovery
 from .market_universe_scopes import DiscoveryGeneration, Fingerprint, GenerationId, ScopedMarketRecord, TradingState
+from .scoped_paper_evidence import ScopedPaperEvidence
 
 CAPABILITY_VERSION = "phase2023-v1"
 FieldQuality = Literal["CURRENT", "STALE", "UNAVAILABLE", "UNSUPPORTED", "INVALID", "ERROR"]
@@ -84,8 +85,9 @@ def evaluate_market_capability(
     record: ScopedMarketRecord, generation: DiscoveryGeneration, *, evaluated_at: datetime,
     max_age_seconds: int, observation: CapabilityObservation | None = None,
     financial: MarketFinancialObservation | None = None,
-    # Only the existing assessment owner may supply admission and its current catalog guard.
+    # Only the existing assessment owner may supply admission and its current binding.
     admission: PaperAdmission | None = None, admission_catalog: tuple[str, datetime, Fingerprint] | None = None,
+    scoped_evidence: ScopedPaperEvidence | None = None, legacy_catalog_required: bool = False,
     admitted_curve: AmmModel | None = None, operating_mode: str = "PAPER",
     native_configuration: bool = False,
 ) -> MarketCapability:
@@ -105,10 +107,15 @@ def evaluate_market_capability(
         precision = "SUPPORTED"
     except ValueError:
         precision = "UNSUPPORTED"
-    candidate = qualified and discovery.discovery_eligible and precision == "SUPPORTED" and record.trading_state == "UNKNOWN"
+    payoff_supported = record.research_payoff == "LINEAR_HYPOTHETICAL"
+    candidate = (qualified and discovery.discovery_eligible and precision == "SUPPORTED" and payoff_supported
+                 and record.trading_state == "UNKNOWN")
     binding = (identity, generation.generation_id, record.metadata_fingerprint)
     if observation and (observation.identity, observation.generation_id, observation.metadata_fingerprint) != binding:
         raise ValueError("market capability observation binding mismatch")
+    if scoped_evidence is not None and (scoped_evidence.generation != generation or scoped_evidence.record != record
+                                       or scoped_evidence.max_age_seconds != max_age_seconds):
+        raise ValueError("market capability scoped research binding mismatch")
     price = observation.price if observation else "UNAVAILABLE"
     funding = observation.funding if observation else "UNAVAILABLE"
     observed_quality = observation.quality if observation else "UNAVAILABLE"
@@ -150,7 +157,17 @@ def evaluate_market_capability(
     admission_evidence = metadata_evidence
     if candidate and admission and admission.identity == identity and admission.evaluated_at <= evaluated_at:
         if admission.status == "ELIGIBLE":
-            if (admission_catalog and admitted_curve
+            if (admitted_curve and scoped_evidence is not None and admission.scoped_evidence == scoped_evidence
+                    and admission.profile.metadata_fingerprint == record.metadata_fingerprint
+                    and admission.binding.scoped_evidence_fingerprint == scoped_evidence.fingerprint()
+                    and evaluated_at < min(admission.valid_until, scoped_evidence.valid_until)):
+                admission_status = "ELIGIBLE"
+                admission_deadline = min(admission.valid_until, scoped_evidence.valid_until)
+                admission_evidence += (
+                    admission.binding.scoped_evidence_fingerprint, admission.binding.profile_fingerprint,
+                    admission.binding.configuration_fingerprint,
+                )
+            elif (admission_catalog and admitted_curve
                     and admission.profile.metadata_fingerprint == admission_catalog[2]
                     and admission.binding.catalog_fingerprint == admission_catalog[0]
                     and evaluated_at < min(admission.valid_until, admission_catalog[1], deadline)):
@@ -164,14 +181,15 @@ def evaluate_market_capability(
         paper = decision("STALE", "GENERATION_EXPIRED")
     elif not candidate:
         reason = record.trading_state if record.trading_state != "UNKNOWN" else (
-            "PRECISION_UNSUPPORTED" if precision == "UNSUPPORTED" else discovery.reason
+            "PRECISION_UNSUPPORTED" if precision == "UNSUPPORTED" else
+            "UNSUPPORTED_INSTRUMENT_PAYOFF" if not payoff_supported else discovery.reason
         )
         paper = decision("RESTRICTED", reason)
     elif eligible:
         paper = decision("ELIGIBLE", "AUTHORITATIVE_SCENARIO_ADMITTED", admission_evidence, admission_deadline)
     else:
         paper = decision("UNAVAILABLE", admission.reason if admission_status != "NOT_EVALUATED" else
-                         "AUTHORITATIVE_CATALOG_REQUIRED" if admission_catalog is None else "SCENARIO_REQUIRED")
+                         "AUTHORITATIVE_CATALOG_REQUIRED" if legacy_catalog_required else "SCENARIO_REQUIRED")
 
     supported_observation = context_current or book_current
     qualities = {observed_quality, observation.book_quality if observation else "UNAVAILABLE"}
@@ -211,7 +229,8 @@ def evaluate_market_capability(
             collateral_token_index=record.financial.collateral_token_index,
             margin=margin,
             curves={curve: "FEASIBLE" if eligible and curve == admitted_curve else
-                    "SCENARIO_REQUIRED" if candidate else "BLOCKED" for curve in AmmModel},
+                    "BLOCKED" if not candidate or (admission_status == "REJECTED" and curve == admitted_curve)
+                    else "SCENARIO_REQUIRED" for curve in AmmModel},
             scenario="FEASIBLE" if eligible else "REQUIRED" if candidate and admission_status != "REJECTED" else "BLOCKED",
             paper_admission=admission_status, operating_mode=operating_mode,
         ),

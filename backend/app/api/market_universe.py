@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import Field, StrictInt, StrictStr, ValidationError
+from pydantic import Field, StrictBool, StrictInt, StrictStr, ValidationError, model_validator
 from pydantic_core import to_json
 
 from app.agents.advisory_coordinator import (
@@ -22,16 +22,19 @@ from app.amm.asset_policy_contracts import (
 )
 from app.infrastructure.research import ResearchUnavailableError
 from app.market_data.live_models import Evidence
+from app.market_data.market_capabilities import MarketCapability, evaluate_market_capability
 from app.market_data.market_risk_metadata import MarketFinancialObservation, SourceEvidence, SourceStatus
 from app.market_data.market_universe_contracts import (
     CONTRACT_VERSION, InstrumentType, MarketInstrumentIdentity, Network, UtcDatetime,
 )
+from app.market_data.scoped_paper_evidence import ScopedPaperEvidence, ScopedPaperSelection
 from app.risk.market_risk_contracts import RiskFinancialUnit, RiskFingerprint
 from app.risk.market_risk_engine import (
     MODEL_VERSION, ResearchRiskError, ResearchRiskSettings, RiskReason, bind_research_model,
     source_policy_rejection, supported_tier_denomination,
 )
 from app.simulation.executor import ResearchBusyError
+from app.simulation.asset_presets import AssetPresetRequest, AssetResearchPreset, build_asset_preset
 from app.simulation.generalized_market_profiles import (
     DECIMAL_CONTEXT, GeneralizedPaperResult, MAX_RESPONSE_BYTES, PROFILE_VERSION, PaperAdmission, PaperProposal,
     PaperRejected, PaperRunRequest, ResearchDecimal, advisory_rejection, baseline_strategy, decision,
@@ -198,12 +201,15 @@ async def scoped_observations(body: ScopedObservationRequest, request: Request, 
     discovery = state.market_universe_discovery
 
     async def assess(proposal):
-        catalog = discovery.retained_catalog()
-        if catalog is None:
+        catalog = discovery.retained_catalog() if proposal.scoped_selection is None else None
+        if catalog is None and proposal.scoped_selection is None:
             return None, None
-        admission, evidence = await _admit(request, proposal, retained_catalog=catalog)
+        admission, evidence = await _admit(request, proposal, retained_catalog=catalog, monitor_disconnect=False)
         prepared = evidence.get("preflighted")
-        return admission, prepared.strategy.amm_model if prepared is not None else None
+        if prepared is not None:
+            return admission, prepared.strategy.amm_model
+        policy = proposal.asset_amm_policy
+        return admission, policy.controls.amm_model if proposal.scoped_selection and policy else None
 
     runtime = state.runtime.config
     try:
@@ -296,7 +302,9 @@ def _decision_response(admission):
     status = 200
     if admission.status == "UNAVAILABLE":
         status = 503
-    elif admission.reason.endswith("_FINGERPRINT_MISMATCH"):
+    elif admission.reason == "PAPER_WORKER_BUSY":
+        status = 429
+    elif admission.reason == "SCOPED_GENERATION_STALE" or admission.reason.endswith("_FINGERPRINT_MISMATCH"):
         status = 409
     elif admission.status == "REJECTED":
         status = 422
@@ -324,7 +332,7 @@ class PaperAdmissionRoute(APIRoute):
 
 
 paper_router = APIRouter(prefix="/generalized-paper", tags=["generalized-paper"], route_class=PaperAdmissionRoute)
-PAPER_DECISIONS = {status: {"model": PaperAdmission} for status in (409, 422, 503)}
+PAPER_DECISIONS = {status: {"model": PaperAdmission} for status in (409, 422, 429, 503)}
 
 
 async def _paper_catalog(request: Request, identity, retained_catalog=None):
@@ -346,10 +354,115 @@ def _published_advisory(request: Request, fingerprint: str):
     return coordinator.resolve_snapshot(fingerprint) if coordinator is not None else None
 
 
+SCOPED_FAILURE_REASONS = {
+    "GENERATION_EXPIRED": "SCOPED_GENERATION_STALE",
+    "METADATA_CHANGED": "METADATA_FINGERPRINT_MISMATCH",
+    "NETWORK_MISMATCH": "NETWORK_MISMATCH",
+    "IDENTITY_MISMATCH": "IDENTITY_MISMATCH",
+    "MARKET_NOT_FOUND": "IDENTITY_MISMATCH",
+    "MARKET_DELISTED": "MARKET_DELISTED",
+    "MARKET_HALTED": "MARKET_HALTED",
+    "MARKET_PAUSED": "MARKET_PAUSED",
+    "PRECISION_UNSUPPORTED": "PRECISION_UNSUPPORTED",
+    "UNSUPPORTED_INSTRUMENT_PAYOFF": "UNSUPPORTED_INSTRUMENT_PAYOFF",
+}
+
+
+async def _paper_scope(request, identity, selection, *, resolve_collateral=False, monitor_disconnect=True):
+    source = request.app.state.market_universe_discovery
+    try:
+        resolve = source.scoped_paper_evidence(identity, selection, resolve_collateral=resolve_collateral)
+        evidence, guard = (await _until_disconnect(request, resolve, "Scoped PAPER request disconnected")
+                           if monitor_disconnect else await resolve)
+    except DiscoveryFailure as exc:
+        reason = SCOPED_FAILURE_REASONS.get(exc.code, "METADATA_UNAVAILABLE")
+        raise PaperRejected(decision(identity, source.paper_evaluated_at(), reason)) from None
+    return evidence, guard, source.paper_evaluated_at
+
+
+def _check_paper_scope(scope, guard, now):
+    if now >= scope.valid_until or not guard():
+        raise PaperRejected(decision(scope.metadata.identity, now, "SCOPED_GENERATION_STALE"))
+
+
+class ScopedProfileRequest(Evidence):
+    identity: MarketInstrumentIdentity
+    scoped_selection: ScopedPaperSelection
+    resolve_collateral: StrictBool = False
+
+
+class ScopedProfileResponse(Evidence):
+    evidence: ScopedPaperEvidence
+    scoped_evidence_fingerprint: RiskFingerprint
+    capability: MarketCapability
+    evaluated_at: UtcDatetime
+    financial_source_fingerprint: RiskFingerprint | None
+    risk_source_status: SourceStatus
+    source_constraint_reason: RiskReason | None
+    source_margin_modes: tuple[Literal["ISOLATED", "STRICT_ISOLATED", "NO_CROSS"], ...]
+    authority: Literal["NONE"] = "NONE"
+    execution_eligible: Literal[False] = False
+    read_only: Literal[True] = True
+
+
+@paper_router.post("/scoped-profile", response_model=ScopedProfileResponse, responses=PAPER_DECISIONS)
+async def scoped_profile(body: ScopedProfileRequest, request: Request):
+    try:
+        scope, guard, clock = await _paper_scope(
+            request, body.identity, body.scoped_selection, resolve_collateral=body.resolve_collateral,
+        )
+        now = clock()
+        _check_paper_scope(scope, guard, now)
+    except PaperRejected as exc:
+        return _decision_response(exc.admission)
+    financial = scope.financial
+    status = financial.status_at(now, scope.max_age_seconds) if financial else "UNAVAILABLE"
+    reason = source_policy_rejection(financial, status)
+    modes = ()
+    if reason is None:
+        if not supported_tier_denomination(financial):
+            reason = "RISK_SOURCE_UNSUPPORTED"
+        else:
+            modes = (("ISOLATED", financial.margin.mode) if financial.margin.mode in {"STRICT_ISOLATED", "NO_CROSS"}
+                     else ("ISOLATED",))
+    capability = evaluate_market_capability(
+        scope.record, scope.generation, evaluated_at=now, max_age_seconds=scope.max_age_seconds,
+        financial=financial, scoped_evidence=scope,
+    )
+    return _paper_response(ScopedProfileResponse(
+        evidence=scope, scoped_evidence_fingerprint=scope.fingerprint(), capability=capability, evaluated_at=now,
+        financial_source_fingerprint=financial.fingerprint() if financial else None,
+        risk_source_status=status, source_constraint_reason=reason, source_margin_modes=modes,
+    ))
+
+
+class ScopedPresetRequest(AssetPresetRequest):
+    profile_version: Literal["phase182-v1"]
+    identity: MarketInstrumentIdentity
+    scoped_selection: ScopedPaperSelection
+
+
+@paper_router.post("/preset", response_model=AssetResearchPreset, responses=PAPER_DECISIONS)
+async def scoped_preset(body: ScopedPresetRequest, request: Request):
+    try:
+        scope, guard, clock = await _paper_scope(request, body.identity, body.scoped_selection)
+        now = clock()
+        _check_paper_scope(scope, guard, now)
+    except PaperRejected as exc:
+        return _decision_response(exc.admission)
+    try:
+        return _paper_response(build_asset_preset(body, sz_decimals=scope.metadata.sz_decimals))
+    except (GeneralizedPrecisionError, ResearchRiskError) as exc:
+        return _decision_response(decision(body.identity, now, exc.reason))
+    except (ArithmeticError, ValueError):
+        return _decision_response(decision(body.identity, now, "CONFIGURATION_INVALID"))
+
+
 class AssetPolicyPreviewRequest(Evidence):
     profile_version: Literal["phase182-v1"]
     identity: MarketInstrumentIdentity
-    catalog_fingerprint: RiskFingerprint
+    catalog_fingerprint: RiskFingerprint | None = None
+    scoped_selection: ScopedPaperSelection | None = None
     simulated_reference_price: ResearchDecimal = Field(gt=0, le=10_000_000)
     minimum_order_notional: ResearchDecimal = Field(default=Decimal("100"), gt=0, le=2000)
     family: AssetFamily
@@ -359,6 +472,12 @@ class AssetPolicyPreviewRequest(Evidence):
     research_risk: ResearchRiskSettings | None = None
     advisory_snapshot_fingerprint: RiskFingerprint | None = None
 
+    @model_validator(mode="after")
+    def verify_binding_choice(self):
+        if (self.catalog_fingerprint is None) == (self.scoped_selection is None):
+            raise ValueError("select one PAPER research binding")
+        return self
+
 
 class AssetPolicyPreview(Evidence):
     policy: AssetAmmResearchPolicy
@@ -367,20 +486,40 @@ class AssetPolicyPreview(Evidence):
 
 @paper_router.post("/asset-policy/preview", response_model=AssetPolicyPreview, responses=PAPER_DECISIONS)
 async def asset_policy_preview(body: AssetPolicyPreviewRequest, request: Request):
-    source, catalog, generation, metadata, supported = await _paper_catalog(request, body.identity)
-    now = catalog.evaluated_at
+    scope = None
+    if body.scoped_selection is not None:
+        try:
+            scope, guard, clock = await _paper_scope(
+                request, body.identity, body.scoped_selection,
+                resolve_collateral=body.research_risk is not None and body.research_risk.mode == "SOURCE_CONSTRAINED",
+            )
+            now = clock()
+            _check_paper_scope(scope, guard, now)
+        except PaperRejected as exc:
+            return _decision_response(exc.admission)
+        metadata, max_age = scope.metadata, scope.max_age_seconds
+        risk_source = scope.financial
+    else:
+        source, catalog, generation, metadata, supported = await _paper_catalog(request, body.identity)
+        now, max_age = catalog.evaluated_at, catalog.max_age_seconds
+        risk_source = (source.financial_observation(body.catalog_fingerprint, body.identity)
+                       if generation is not None and body.research_risk is not None else None)
 
     def reject(reason):
         return _decision_response(decision(body.identity, now, reason))
 
-    if not supported or catalog.catalog is None:
-        return reject("METADATA_UNAVAILABLE")
-    if body.identity.network != catalog.network:
-        return reject("NETWORK_MISMATCH")
-    if generation is None or now >= generation[0] or not generation[1]():
-        return reject("METADATA_STALE")
-    if body.catalog_fingerprint != catalog.catalog_fingerprint:
-        return reject("CATALOG_FINGERPRINT_MISMATCH")
+    if scope is not None:
+        if body.advisory_snapshot_fingerprint is not None:
+            return reject("SCOPED_ADVISORY_UNSUPPORTED")
+    else:
+        if not supported or catalog.catalog is None:
+            return reject("METADATA_UNAVAILABLE")
+        if body.identity.network != catalog.network:
+            return reject("NETWORK_MISMATCH")
+        if generation is None or now >= generation[0] or not generation[1]():
+            return reject("METADATA_STALE")
+        if body.catalog_fingerprint != catalog.catalog_fingerprint:
+            return reject("CATALOG_FINGERPRINT_MISMATCH")
     if metadata is None:
         return reject("IDENTITY_MISMATCH")
     if metadata.listed is not True:
@@ -392,15 +531,16 @@ async def asset_policy_preview(body: AssetPolicyPreviewRequest, request: Request
 
     try:
         with localcontext(DECIMAL_CONTEXT):
-            strategy = baseline_strategy(body.identity.stable_key, metadata.sz_decimals,
-                                         body.simulated_reference_price, body.minimum_order_notional)
-            values = strategy.model_dump(mode="json", include=set(CONTROL_FIELDS))
+            values = {}
+            if scope is None:
+                strategy = baseline_strategy(body.identity.stable_key, metadata.sz_decimals,
+                                             body.simulated_reference_price, body.minimum_order_notional)
+                values = strategy.model_dump(mode="json", include=set(CONTROL_FIELDS))
             controls = AssetAmmResearchControls.model_validate_json(to_json(values | body.controls))
             risk_model = None
             if body.research_risk is not None:
                 risk_model = bind_research_model(
-                    body.research_risk, metadata, source=source.financial_observation(body.catalog_fingerprint, body.identity),
-                    evaluated_at=now, max_age_seconds=catalog.max_age_seconds,
+                    body.research_risk, metadata, source=risk_source, evaluated_at=now, max_age_seconds=max_age,
                 )
             risk_fingerprint = risk_model.fingerprint() if risk_model is not None else None
             policy = AssetAmmResearchPolicy(
@@ -412,15 +552,18 @@ async def asset_policy_preview(body: AssetPolicyPreviewRequest, request: Request
                 ),
                 simulated_reference_price=body.simulated_reference_price, declared_at=now,
                 catalog_fingerprint=body.catalog_fingerprint, research_risk_fingerprint=risk_fingerprint,
+                scoped_evidence_fingerprint=scope.fingerprint() if scope is not None else None,
                 advisory_snapshot_fingerprint=body.advisory_snapshot_fingerprint,
             )
-            assessment = assess_asset_amm_policy(policy, evaluated_at=now, max_age_seconds=catalog.max_age_seconds)
+            assessment = assess_asset_amm_policy(policy, evaluated_at=now, max_age_seconds=max_age)
     except (ResearchRiskError, GeneralizedPrecisionError) as exc:
         return reject(exc.reason)
     except (ArithmeticError, ValueError, TypeError):
         return reject("CONFIGURATION_INVALID")
     if assessment.status == "BLOCKED":
         return reject("METADATA_STALE")
+    if scope is not None and (clock() >= scope.valid_until or not guard()):
+        return reject("SCOPED_GENERATION_STALE")
     if body.advisory_snapshot_fingerprint is not None:
         reason = advisory_rejection(policy, metadata, body.catalog_fingerprint, risk_fingerprint, now,
                                     _published_advisory(request, body.advisory_snapshot_fingerprint))
@@ -429,51 +572,74 @@ async def asset_policy_preview(body: AssetPolicyPreviewRequest, request: Request
     return _paper_response(AssetPolicyPreview(policy=policy, assessment=assessment))
 
 
-async def _admit(request: Request, proposal: PaperProposal, expected=None, *, retained_catalog=None):
-    source, catalog, generation, metadata, supported = await _paper_catalog(request, proposal.identity, retained_catalog)
-    if not supported:
-        return decision(proposal.identity, datetime.now(timezone.utc), "METADATA_UNAVAILABLE"), {}
+async def _admit(request: Request, proposal: PaperProposal, expected=None, *, retained_catalog=None,
+                 monitor_disconnect=True):
+    scope = None
     policy = proposal.asset_amm_policy
+    if proposal.scoped_selection is not None:
+        try:
+            scope, guard, clock = await _paper_scope(
+                request, proposal.identity, proposal.scoped_selection,
+                resolve_collateral=proposal.research_risk is not None and proposal.research_risk.mode == "SOURCE_CONSTRAINED",
+                monitor_disconnect=monitor_disconnect,
+            )
+            evaluated_at = clock()
+            _check_paper_scope(scope, guard, evaluated_at)
+        except PaperRejected as exc:
+            return exc.admission, {}
+        metadata = scope.metadata
+        assessment_inputs = dict(network=scope.generation.network, max_age_seconds=scope.max_age_seconds,
+                                 scoped_evidence=scope)
+        worker_inputs = dict(max_age_seconds=scope.max_age_seconds, scoped_evidence=scope, scoped_guard=guard)
+    else:
+        source, catalog, generation, metadata, supported = await _paper_catalog(request, proposal.identity, retained_catalog)
+        if not supported:
+            return decision(proposal.identity, datetime.now(timezone.utc), "METADATA_UNAVAILABLE"), {}
+        evaluated_at = catalog.evaluated_at
+        clock = lambda: datetime.now(timezone.utc)
+        catalog_deadline, guard = generation if generation is not None else (None, None)
+        assessment_inputs = dict(network=catalog.network, max_age_seconds=catalog.max_age_seconds,
+                                 catalog_fingerprint=catalog.catalog_fingerprint, catalog_valid_until=catalog_deadline)
+        worker_inputs = dict(max_age_seconds=catalog.max_age_seconds, catalog_valid_until=catalog_deadline,
+                             catalog_guard=guard)
 
     def capture_sources():
         evidence = {}
+        if scope is not None:
+            return evidence
         if generation is not None and proposal.research_risk is not None:
             evidence["risk_source"] = source.financial_observation(catalog.catalog_fingerprint, proposal.identity)
         if generation is not None and policy is not None and policy.advisory_snapshot_fingerprint is not None:
             evidence["advisory_evidence"] = _published_advisory(request, policy.advisory_snapshot_fingerprint)
         return evidence
 
-    catalog_deadline, catalog_guard = generation if generation is not None else (None, None)
-    catalog_inputs = dict(network=catalog.network, max_age_seconds=catalog.max_age_seconds,
-                          catalog_fingerprint=catalog.catalog_fingerprint, catalog_valid_until=catalog_deadline)
     evidence = capture_sources()
-    assessment = prepare_assessment(proposal, metadata, evaluated_at=catalog.evaluated_at,
-                                    metadata_current=generation is not None, expected=expected,
-                                    **catalog_inputs, **evidence)
+    assessment = prepare_assessment(proposal, metadata, evaluated_at=evaluated_at,
+                                    metadata_current=scope is not None or generation is not None, expected=expected,
+                                    **assessment_inputs, **evidence)
     if isinstance(assessment, PaperAdmission):
         return assessment, {}
 
-    def clock():
-        return datetime.now(timezone.utc)
-
-    compile_scenario = partial(assessment.compile, catalog_guard, evidence.get("advisory_evidence"), clock)
+    compile_scenario = partial(assessment.compile, guard, evidence.get("advisory_evidence"), clock)
     try:
         admission, prepared = await request.app.state.simulation_executor.preflight(compile_scenario)
     except ResearchBusyError:
+        if scope is not None:
+            return decision(proposal.identity, clock(), "PAPER_WORKER_BUSY"), {}
         raise HTTPException(429, "Local PAPER preflight busy", headers={"Cache-Control": "no-store"}) from None
     if prepared is None:
         return admission, {}
-    if await request.is_disconnected():
+    if monitor_disconnect and await request.is_disconnected():
         raise HTTPException(499, "PAPER request disconnected", headers={"Cache-Control": "no-store"})
     # The captured metadata belongs to this specific generation, including when
     # another refresh produces the same catalog fingerprint. No refresh is needed here.
-    now = max(catalog.evaluated_at, clock())
-    rejection = paper_freshness_rejection(admission, now, catalog_guard, evidence.get("advisory_evidence"))
+    now = max(evaluated_at, clock())
+    rejection = paper_freshness_rejection(admission, now, guard, evidence.get("advisory_evidence"))
     if rejection is not None:
         return rejection, {}
     evidence = capture_sources()
     current = prepare_assessment(proposal, metadata, evaluated_at=now, expected=admission.binding,
-                                 **catalog_inputs, **evidence)
+                                 **assessment_inputs, **evidence)
     if isinstance(current, PaperAdmission):
         return current, {}
     # Rebind the server-prepared scenario to the current source inputs without
@@ -481,12 +647,11 @@ async def _admit(request: Request, proposal: PaperProposal, expected=None, *, re
     current_admission, _ = current.finish(prepared)
     if current_admission.status != "ELIGIBLE":
         return current_admission, {}
-    rejection = paper_freshness_rejection(current_admission, max(now, clock()), catalog_guard,
+    rejection = paper_freshness_rejection(current_admission, max(now, clock()), guard,
                                           evidence.get("advisory_evidence"))
     if rejection is not None:
         return rejection, {}
-    return current_admission, dict(max_age_seconds=catalog.max_age_seconds, catalog_valid_until=catalog_deadline,
-                                   catalog_guard=catalog_guard, preflighted=prepared, **evidence)
+    return current_admission, dict(preflighted=prepared, **worker_inputs, **evidence)
 
 
 @paper_router.post("/eligibility", response_model=PaperAdmission, responses=PAPER_DECISIONS)
@@ -509,6 +674,8 @@ async def paper_run(body: PaperRunRequest, request: Request):
     except PaperRejected as exc:
         return _decision_response(exc.admission)
     except (ResearchBusyError, ResearchUnavailableError) as exc:
+        if proposal.scoped_selection is not None and isinstance(exc, ResearchBusyError):
+            return _decision_response(decision(admission.identity, datetime.now(timezone.utc), "PAPER_WORKER_BUSY"))
         status = 429 if isinstance(exc, ResearchBusyError) else 503
         raise HTTPException(status, "Local PAPER worker unavailable",
                             headers={"Cache-Control": "no-store"}) from None

@@ -136,6 +136,11 @@ class ScopedObservationRequest(Evidence):
                 self.network, selected.dex, selected.instrument_name
             ):
                 raise ValueError("scenario identity must match selected market")
+            scoped = self.scenario.scoped_selection
+            if scoped is not None and (scoped.generation_id, scoped.metadata_fingerprint) != (
+                selected.generation_id, selected.metadata_fingerprint
+            ):
+                raise ValueError("scenario evidence must match selected scope")
         return self
 
 
@@ -497,11 +502,13 @@ class MarketSummaryObservations:
                     deadline=deadline, publish=lambda capture: publish(scope, capture),
                 )
 
-        admission, curve = None, None
+        admission, curve, legacy_catalog_required = None, None, False
         if body.scenario is not None and assess is not None:
             key, record = selected[0]
             resolve(key, record)
-            if discovery.scoped_catalog_evidence(record) is not None:
+            legacy_catalog_required = (body.scenario.scoped_selection is None
+                                       and discovery.scoped_catalog_evidence(record) is None)
+            if not legacy_catalog_required:
                 admission, curve = await assess(body.scenario)
 
         if self._closed:
@@ -543,9 +550,12 @@ class MarketSummaryObservations:
                 book_valid_until=book.valid_until if book else None,
             )
             catalog, financial = discovery.scoped_catalog_evidence(record) or (None, None)
+            scoped_evidence = admission.scoped_evidence if admission is not None else None
             capability = evaluate_market_capability(
                 record, generation, evaluated_at=now, max_age_seconds=discovery.metadata_max_age_seconds,
-                observation=observation, financial=financial, admission=admission, admission_catalog=catalog,
+                observation=observation, financial=scoped_evidence.financial if scoped_evidence else financial,
+                admission=admission, admission_catalog=catalog, scoped_evidence=scoped_evidence,
+                legacy_catalog_required=legacy_catalog_required,
                 admitted_curve=curve, operating_mode=operating_mode,
                 native_configuration=not identity.dex and identity.network == "MAINNET"
                 and identity.instrument_name == native_market,
