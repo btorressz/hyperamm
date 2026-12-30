@@ -3,6 +3,7 @@ import type { GeneralizedPortfolioDraft, GeneralizedPortfolioPreview } from '../
 import type { GeneralizedPortfolioStressResult } from '../../types/generalizedPortfolioStress';
 import { portfolioWorkload, portfolioRiskHistory, summarizeObservedRisk, reportingEquity } from '../../utils/institutionalPortfolio';
 import { exactDecimal } from '../../utils/orderView';
+import { marketUniverseTimestamp } from '../../utils/marketUniverse';
 import { HistoryChart } from '../HistoryChart';
 import { Metrics, Panel, StatusBanner } from '../TerminalPrimitives';
 
@@ -34,9 +35,9 @@ export function PortfolioRiskTimeline({preview,baseline,stressed,closingBaseline
   if(!projection)return <StatusBanner>Complete retained frame evidence is unavailable for this historical projection.</StatusBanner>;
   const {a,b}=projection,part=preview.config.partitions.find(x=>x.partition_id===pool)??preview.config.partitions[0];
   const reporting=pool==='__reporting__'&&preview.config.reporting;
-  const shocked=new Map(collateralHistory?.map(row=>[Date.parse(row.timestamp),row.stressed_rate_equity])??[]);
+  const shocked=new Map(collateralHistory?.map(row=>[marketUniverseTimestamp(row.timestamp),row.stressed_rate_equity])??[]);
   const points=a.map((row,i)=>{
-    const after=b?.[i],time=Date.parse(row.timestamp);
+    const after=b?.[i],time=marketUniverseTimestamp(row.timestamp);
     return {sequence:row.sequence,timestamp:row.timestamp,
       baseline:reporting?reportingEquity(preview,row):row.partitionEquity[part.partition_id]??null,
       stressed:after?(reporting?(shocked.has(time)?shocked.get(time)??null:reportingEquity(preview,after)):

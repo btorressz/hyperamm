@@ -4,6 +4,7 @@ import type { GeneralizedPortfolioDraft, GeneralizedPortfolioExecutionResult, Ge
 import { checkedScopedEvidence } from './generalizedPaper';
 import { checkedMarketUniverseIdentity, marketUniverseKey, marketUniverseTimestamp } from './marketUniverse';
 import { exactDecimal } from './orderView';
+import { portfolioRiskHistory } from './institutionalPortfolio';
 import { researchPaperDefaults } from './replayEvidence';
 import { canonicalResearchJson, researchFingerprint } from './researchFingerprint';
 
@@ -37,13 +38,13 @@ export async function checkedGeneralizedPortfolioPreview(value: unknown, draft: 
       !Array.isArray(value.config.partitions) || value.config.partitions.length !== value.accounting.length ||
       !Array.isArray(value.config.allocations) || value.config.allocations.length !== value.legs.length) malformed();
   const partitions = value.config.partitions;
-  const partitionIds = new Set<string>();
+  const partitionUnits = new Map<string, unknown>();
   for (const [index, entry] of value.accounting.entries()) {
     const partition = partitions[index];
     if (!object(entry) || !object(partition) || !object(partition.unit) || typeof partition.unit.symbol !== 'string' ||
-        typeof partition.partition_id !== 'string' || partitionIds.has(partition.partition_id) || !same(entry.partition, partition) ||
+        typeof partition.partition_id !== 'string' || partitionUnits.has(partition.partition_id) || !same(entry.partition, partition) ||
         ![partition.initial_capital, entry.allocated_capital, entry.unallocated_reserve].every(decimal)) malformed();
-    partitionIds.add(partition.partition_id);
+    partitionUnits.set(partition.partition_id, partition.unit);
   }
   const binding = value.binding;
   for (const field of ['configuration', 'preview', 'partition', 'allocation', 'financial_units', 'valuation',
@@ -67,7 +68,7 @@ export async function checkedGeneralizedPortfolioPreview(value: unknown, draft: 
     if (!object(leg) || !object(configLeg) || !object(configLeg.selection) || !object(configLeg.assumptions) ||
         !object(configLeg.assumptions.controls) || !object(allocation) || !object(allocation.unit) ||
         typeof allocation.unit.symbol !== 'string' || typeof allocation.partition_id !== 'string' ||
-        !partitionIds.has(allocation.partition_id) || !decimal(allocation.amount) ||
+        !same(partitionUnits.get(allocation.partition_id), allocation.unit) || !decimal(allocation.amount) ||
         !same(allocation.instrument, configLeg.identity)) malformed();
     const key = marketUniverseKey(checkedMarketUniverseIdentity(leg.identity, draft.network));
     const expected = selected.get(key);
@@ -93,14 +94,23 @@ export function parseGeneralizedPortfolioDraft(text: string): GeneralizedPortfol
   if (new TextEncoder().encode(text).byteLength > generalizedPortfolioRequestByteLimit)
     throw new Error('Generalized portfolio configuration exceeds its size limit.');
   let value: unknown;
-  try { value = JSON.parse(text); }
-  catch { throw new Error('Enter a valid JSON configuration.'); }
+  try {
+    value = JSON.parse(text, (_key, item: unknown) => {
+      if (typeof item === 'number' && !Number.isFinite(item)) throw new Error('Out-of-range JSON number.');
+      return item;
+    });
+  } catch { throw new Error('Enter a valid JSON configuration with finite numbers.'); }
+  const bounded = (rows: unknown): rows is Record<string, unknown>[] =>
+    Array.isArray(rows) && rows.length >= 1 && rows.length <= 8 && rows.every(object);
   if (!object(value) || (value.network !== 'MAINNET' && value.network !== 'TESTNET') ||
-      typeof value.portfolio_id !== 'string' || !object(value.clock) ||
-      !['legs', 'partitions', 'allocations'].every(key => {
-        const rows = value[key];
-        return Array.isArray(rows) && rows.length >= 1 && rows.length <= 8 && rows.every(object);
-      })) throw new Error('Enter a portfolio configuration with a network, a clock, selected markets, partitions and allocations.');
+      typeof value.portfolio_id !== 'string' || !object(value.clock) || typeof value.clock.frame_count !== 'number' ||
+      !bounded(value.legs) || !value.legs.every(row => object(row.identity) && object(row.selection) &&
+        object(row.assumptions) && object(row.assumptions.controls) && object(row.assumptions.classification) &&
+        object(row.assumptions.economics) && object(row.assumptions.quote_unit)) ||
+      !bounded(value.partitions) || !value.partitions.every(row => typeof row.partition_id === 'string' && object(row.unit)) ||
+      !bounded(value.allocations) || !value.allocations.every(row => typeof row.partition_id === 'string' &&
+        object(row.instrument) && object(row.unit)))
+    throw new Error('Enter a portfolio configuration with a network, a clock, selected markets, partitions and allocations.');
   return value as unknown as GeneralizedPortfolioDraft;
 }
 
@@ -128,6 +138,7 @@ function checkValuation(value: unknown, metric: PortfolioValuation['metric'], dr
       !Array.isArray(value.partition_values) || value.partition_values.length !== draft.partitions.length ||
       !value.partition_values.every((row, i) => object(row) && object(row.native) &&
         row.native.partition_id === draft.partitions[i].partition_id &&
+        same(row.native.unit, draft.partitions[i].unit) &&
         (row.native.amount === null || decimal(row.native.amount)) && typeof row.reason === 'string')) malformedResult();
   if (value.status === 'COMPLETE' ? !value.reporting_unit || !decimal(value.exact_complete_total) ||
       !decimal(value.rounded_complete_total) : value.exact_complete_total !== null || value.rounded_complete_total !== null)
@@ -173,6 +184,7 @@ export async function checkedGeneralizedPortfolioResult(value: unknown, request:
   checkValuation(equity, 'EQUITY', config);
   checkValuation(pnl, 'NET_PNL', config);
   checkValuation(exposure.gross, 'GROSS_EXPOSURE', config);
+  portfolioRiskHistory(preview, frames);
   const { result_fingerprint, ...payload } = value;
   if (await researchFingerprint(payload) !== result_fingerprint) malformedResult();
   return value as unknown as GeneralizedPortfolioExecutionResult;
