@@ -37,7 +37,9 @@ from app.simulation.generalized_market_profiles import (
     PaperRejected, PaperRunRequest, ResearchDecimal, advisory_rejection, baseline_strategy, decision,
     paper_freshness_rejection, prepare_assessment,
 )
-from app.market_data.market_summaries import MarketSummaryRequest, MarketSummaryResponse
+from app.market_data.market_summaries import (
+    MarketSummaryRequest, MarketSummaryResponse, ScopedObservationRequest, ScopedObservationResponse,
+)
 from app.market_data.market_universe_discovery import (
     DiscoveryFailure, MarketUniverseResponse, RATE_LIMIT_BACKOFF, RESPONSE_VERSION,
 )
@@ -187,6 +189,33 @@ async def market_summaries(body: MarketSummaryRequest, request: Request, respons
     return await _until_disconnect(request, collect(), "Market summary request disconnected")
 
 
+@router.post("/market-universe/scoped-observations", response_model=ScopedObservationResponse)
+async def scoped_observations(body: ScopedObservationRequest, request: Request, response: Response):
+    state = request.app.state
+    response.headers.update(NO_STORE)
+    if getattr(state, "recovery_read_only", False):
+        raise HTTPException(503, "DISABLED", headers=NO_STORE)
+    discovery = state.market_universe_discovery
+
+    async def assess(proposal):
+        catalog = discovery.retained_catalog()
+        if catalog is None:
+            return None, None
+        admission, evidence = await _admit(request, proposal, retained_catalog=catalog)
+        prepared = evidence.get("preflighted")
+        return admission, prepared.strategy.amm_model if prepared is not None else None
+
+    runtime = state.runtime.config
+    try:
+        return await _until_disconnect(request, state.market_summary_observations.summarize_scoped(
+            body, discovery, operating_mode=f"{runtime.market_data_mode.value}_{runtime.execution_mode.value}",
+            native_market=runtime.market, assess=assess,
+        ), "Scoped observation request disconnected")
+    except DiscoveryFailure as exc:
+        status = 404 if exc.code == "MARKET_NOT_FOUND" else 503 if exc.code in {"DISABLED", "CLOSED"} else 409
+        raise HTTPException(status, exc.code, headers=NO_STORE) from None
+
+
 class FinancialEvidenceSelection(SourceEvidence):
     network: Network
     instrument_type: InstrumentType
@@ -298,9 +327,9 @@ paper_router = APIRouter(prefix="/generalized-paper", tags=["generalized-paper"]
 PAPER_DECISIONS = {status: {"model": PaperAdmission} for status in (409, 422, 503)}
 
 
-async def _paper_catalog(request: Request, identity):
+async def _paper_catalog(request: Request, identity, retained_catalog=None):
     source = request.app.state.market_universe_discovery
-    catalog = await source.catalog()
+    catalog = retained_catalog if retained_catalog is not None else await source.catalog()
     supported = (catalog.schema_version == RESPONSE_VERSION and catalog.contract_version == CONTRACT_VERSION
                  and (catalog.catalog is None or catalog.catalog.contract_version == CONTRACT_VERSION))
     if not supported:
@@ -400,8 +429,8 @@ async def asset_policy_preview(body: AssetPolicyPreviewRequest, request: Request
     return _paper_response(AssetPolicyPreview(policy=policy, assessment=assessment))
 
 
-async def _admit(request: Request, proposal: PaperProposal, expected=None):
-    source, catalog, generation, metadata, supported = await _paper_catalog(request, proposal.identity)
+async def _admit(request: Request, proposal: PaperProposal, expected=None, *, retained_catalog=None):
+    source, catalog, generation, metadata, supported = await _paper_catalog(request, proposal.identity, retained_catalog)
     if not supported:
         return decision(proposal.identity, datetime.now(timezone.utc), "METADATA_UNAVAILABLE"), {}
     policy = proposal.asset_amm_policy

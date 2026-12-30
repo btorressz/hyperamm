@@ -449,6 +449,7 @@ class NamespaceGeneration:
     entries: Mapping[str, ScopedMarketRecord]
     expires: float
     error: FailureCode | None = None
+    retired: Event = field(default_factory=Event, compare=False, repr=False)
 
     @cached_property
     def records(self):
@@ -725,7 +726,8 @@ class MarketUniverseDiscovery:
         return None if self.enabled else "DISABLED"
 
     def _active(self, snapshot):
-        if snapshot is None or monotonic() >= snapshot.expires:
+        if (snapshot is None or monotonic() >= snapshot.expires
+                or isinstance(snapshot, NamespaceGeneration) and snapshot.retired.is_set()):
             return False
         evidence = snapshot.generation
         return evidence is None or evidence.created_at <= self._clock() < evidence.expires_at
@@ -1101,7 +1103,9 @@ class MarketUniverseDiscovery:
             error=snapshot.error or ("MARKET_NOT_FOUND" if record is None else None),
         )
 
-    def scoped_namespace_evidence(self, network: Network, dex: str, generation_id: str) -> NamespaceGeneration:
+    def scoped_namespace_evidence(
+        self, network: Network, dex: str, generation_id: str, record: ScopedMarketRecord | None = None,
+    ) -> NamespaceGeneration:
         """Read retained evidence only. No catalog, inventory or metadata acquisition."""
         error = self._scope_error(network)
         if error is not None:
@@ -1117,14 +1121,26 @@ class MarketUniverseDiscovery:
         if self._active(inventory) and inventory.generation is not None:
             entry = inventory.entries.get(dex)
             if entry is not None and entry.status == "CONFLICT":
+                scope.retired.set()
                 raise DiscoveryFailure("NAMESPACE_CONFLICT")
             if inventory.generation.inventory_complete and entry is None:
+                scope.retired.set()
                 raise DiscoveryFailure("GENERATION_EXPIRED")
         if any(item.generation.dex == dex and item is not scope and self._active(item)
                and self._scope_receipt(item.generation) >= self._scope_receipt(evidence)
                and item.generation.created_at >= evidence.created_at
                for item in self._scoped_generations.values()):
+            scope.retired.set()
             raise DiscoveryFailure("GENERATION_EXPIRED")
+        legacy = self._snapshot
+        if record is not None and legacy is not None and not legacy.retired.is_set() and monotonic() < self._expires:
+            key = record.metadata.identity.stable_key
+            source = legacy.financial.get(key)
+            if (source is not None and source.metadata.observed_at >= record.metadata.observed_at
+                    and (not self._legacy_market_matches(source, record)
+                         or (key in legacy.paused) != (record.trading_state in {"HALTED", "PAUSED"}))):
+                scope.retired.set()
+                raise DiscoveryFailure("METADATA_CHANGED")
         return scope
 
     def retire_scoped_namespace(self, scope: NamespaceGeneration, observed_at: datetime):
@@ -1133,8 +1149,7 @@ class MarketUniverseDiscovery:
         key = (evidence.inventory_generation_id, evidence.dex)
         if self._scoped_generations.get(key) is not scope or observed_at < evidence.observed_at:
             return
-        self._scoped_generations.pop(key)
-        self._scoped_records -= len(scope.entries)
+        scope.retired.set()
         if self._task is not None and not self._task.done() and observed_at >= self._legacy_started_at:
             self._legacy_lost_scope_evidence = True
         legacy = self._snapshot
@@ -1162,14 +1177,17 @@ class MarketUniverseDiscovery:
         if generation is None or self._clock() >= generation[0] or not generation[1]():
             return None
         source = legacy.financial.get(identity.stable_key)
-        financial = record.financial
-        if (source is None or context_binding(source.metadata) != context_binding(record.metadata)
-                or (source.collateral_token_index, source.margin, source.margin_status) !=
-                (financial.collateral_token_index, financial.margin, financial.margin_status)
-                or ("COLLATERAL_INVALID" in source.issues) != (financial.collateral_status == "UNSUPPORTED")
-                or record.trading_state in {"HALTED", "PAUSED"}):
+        if source is None or not self._legacy_market_matches(source, record) or record.trading_state in {"HALTED", "PAUSED"}:
             return None
         return (legacy.fingerprint, generation[0], source.metadata_fingerprint), source
+
+    @staticmethod
+    def _legacy_market_matches(source, record):
+        financial = record.financial
+        return (context_binding(source.metadata) == context_binding(record.metadata)
+                and (source.collateral_token_index, source.margin, source.margin_status) ==
+                (financial.collateral_token_index, financial.margin, financial.margin_status)
+                and ("COLLATERAL_INVALID" in source.issues) == (financial.collateral_status == "UNSUPPORTED"))
 
     @property
     def metadata_max_age_seconds(self) -> int:

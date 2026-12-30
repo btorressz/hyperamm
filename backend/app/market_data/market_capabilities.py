@@ -28,6 +28,7 @@ class CapabilityObservation(Evidence):
     fingerprint: Fingerprint | None = None
     valid_until: UtcDatetime | None = None
     quality: FieldQuality = "UNAVAILABLE"
+    book_quality: FieldQuality = "UNAVAILABLE"
     book_fingerprint: Fingerprint | None = None
     book_valid_until: UtcDatetime | None = None
     price: FieldQuality = "UNAVAILABLE"
@@ -173,17 +174,19 @@ def evaluate_market_capability(
                          "AUTHORITATIVE_CATALOG_REQUIRED" if admission_catalog is None else "SCENARIO_REQUIRED")
 
     supported_observation = context_current or book_current
+    qualities = {observed_quality, observation.book_quality if observation else "UNAVAILABLE"}
+    observation_reason = (
+        "CURRENT_PUBLIC_EVIDENCE" if supported_observation else "OBSERVATION_STALE" if "STALE" in qualities else
+        "PROVIDER_ERROR" if "ERROR" in qualities else "OBSERVATION_INVALID" if "INVALID" in qualities else
+        "NO_CURRENT_PUBLIC_EVIDENCE"
+    )
     financial_until = min(deadline, financial.valid_until(max_age_seconds)) if financial else None
     margin = record.financial.margin_status
     if financial and source_policy_rejection(financial, financial.status_at(evaluated_at, max_age_seconds)) is None:
         margin = "TIERS_QUALIFIED" if supported_tier_denomination(financial) else "UNSUPPORTED"
     observed = decision(
-        "AVAILABLE" if supported_observation else "STALE" if observed_quality == "STALE" else "UNAVAILABLE",
-        "CURRENT_PUBLIC_EVIDENCE" if supported_observation else
-        "OBSERVATION_STALE" if observed_quality == "STALE" else
-        "PROVIDER_ERROR" if observed_quality == "ERROR" else
-        "OBSERVATION_INVALID" if observed_quality == "INVALID" else "NO_CURRENT_PUBLIC_EVIDENCE",
-        observation_evidence, min(observation_deadlines) if supported_observation else None,
+        "AVAILABLE" if supported_observation else "STALE" if "STALE" in qualities else "UNAVAILABLE",
+        observation_reason, observation_evidence, min(observation_deadlines) if supported_observation else None,
     )
     return MarketCapability(
         identity=identity, source_coin=metadata.source_coin, universe_index=metadata.universe_index,

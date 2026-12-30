@@ -31,7 +31,7 @@ from .models import utcnow
 from .provider_budget import ProviderWaiters
 from .public_perp_financials import (
     HYPERLIQUID_INTERVAL_SECONDS, collateral_matches, context_binding, context_row_error,
-    has_quote_unit_claim, hourly_funding_rate, public_price, TopOfBookObservation, normalize_top_of_book,
+    has_quote_unit_claim, hourly_funding_rate, public_decimal, public_price, TopOfBookObservation, normalize_top_of_book,
 )
 
 MAX_SELECTION = 13  # Explorer page + previously selected Details card.
@@ -183,7 +183,7 @@ def _values(row):
             elif rule == "positive":
                 value = public_price(row[field])
             else:
-                value = bounded_exact_decimal(row[field])
+                value = public_decimal(row[field])
                 if value < 0:
                     raise ValueError("invalid context value")
         except ValueError:
@@ -280,7 +280,7 @@ class MarketSummaryObservations:
         self._backoff_until = 0.
         self._closed = False
 
-    async def _acquire(self, key, refresh, fetch, *, publish=None):
+    async def _acquire(self, key, refresh, fetch, *, publish=None, deadline=None):
         if self._closed:
             return Capture(error="CLOSED")
         now = self._timer()
@@ -293,6 +293,10 @@ class MarketSummaryObservations:
                 if self._budget is not None:
                     self._budget.cache_hit("summary")
                 return capture
+        if deadline is None:
+            deadline = monotonic() + REQUEST_SECONDS
+        if monotonic() >= deadline:
+            return Capture(error="TIMEOUT")
         task = self._tasks.get(key)
         if task is None:
             if now < self._backoff_until:
@@ -309,14 +313,14 @@ class MarketSummaryObservations:
             if self._budget is not None:
                 self._waiters[key] = ProviderWaiters(self._budget)
             task = self._tasks[key] = asyncio.create_task(
-                self._refresh(key, fetch, monotonic() + REQUEST_SECONDS, publish), name="market-summary-observation",
+                self._refresh(key, fetch, deadline, publish), name="market-summary-observation",
             )
         # A disconnected waiter releases its wait. Concurrent readers share the
         # bounded SDK call, whose session closes even if every waiter disconnects.
         try:
             waiters = self._waiters.get(key)
             with waiters.waiting() if waiters else nullcontext():
-                return await asyncio.wait_for(asyncio.shield(task), REQUEST_SECONDS)
+                return await asyncio.wait_for(asyncio.shield(task), max(0, deadline - monotonic()))
         except TimeoutError:
             return Capture(error="TIMEOUT")
 
@@ -427,6 +431,7 @@ class MarketSummaryObservations:
             raise DiscoveryFailure("NETWORK_MISMATCH")
         if self._closed:
             raise DiscoveryFailure("CLOSED")
+        deadline = monotonic() + REQUEST_SECONDS
         locations = {}
         selected = []
         for item in body.selections:
@@ -437,6 +442,7 @@ class MarketSummaryObservations:
                 raise DiscoveryFailure("MARKET_NOT_FOUND")
             if record.metadata_fingerprint != item.metadata_fingerprint:
                 raise DiscoveryFailure("METADATA_CHANGED")
+            discovery.scoped_namespace_evidence(body.network, item.dex, item.generation_id, record)
             selected.append((key, record))
             if record.metadata.listed:
                 locations[key] = scope
@@ -456,7 +462,9 @@ class MarketSummaryObservations:
             records = tuple(row.metadata for row in scope.entries.values())
             collateral = next(iter(scope.entries.values())).financial.collateral_token_index
             fetch = self._context_fetch(key[1], records, collateral, scope.generation.source_fingerprint)
-            return await self._acquire(key, body.refresh, fetch, publish=lambda capture: publish(scope, capture))
+            return await self._acquire(
+                key, body.refresh, fetch, deadline=deadline, publish=lambda capture: publish(scope, capture),
+            )
 
         captures = {}
         book_capture = None
@@ -466,12 +474,12 @@ class MarketSummaryObservations:
             if any(value.error == "METADATA_CHANGED" for value in captures.values()):
                 raise DiscoveryFailure("METADATA_CHANGED")
 
-        def resolve(key):
-            return discovery.scoped_namespace_evidence(body.network, key[1], key[0]).generation
+        def resolve(key, record):
+            return discovery.scoped_namespace_evidence(body.network, key[1], key[0], record).generation
 
         if body.include_book:
             key, record = selected[0]
-            generation = resolve(key)
+            generation = resolve(key, record)
             if record.metadata.listed and record.trading_state not in {"HALTED", "PAUSED"}:
                 identity = record.metadata.identity
                 scope = locations[key]
@@ -484,13 +492,13 @@ class MarketSummaryObservations:
 
                 book_capture = await self._acquire(
                     (*key, identity.stable_key, record.metadata_fingerprint), body.refresh, fetch,
-                    publish=lambda capture: publish(scope, capture),
+                    deadline=deadline, publish=lambda capture: publish(scope, capture),
                 )
 
         admission, curve = None, None
         if body.scenario is not None and assess is not None:
             key, record = selected[0]
-            resolve(key)
+            resolve(key, record)
             if discovery.scoped_catalog_evidence(record) is not None:
                 admission, curve = await assess(body.scenario)
 
@@ -499,7 +507,7 @@ class MarketSummaryObservations:
         now = _utc(self.clock())
         results = []
         for key, record in selected:
-            generation = resolve(key)
+            generation = resolve(key, record)
             if now >= generation.expires_at:
                 raise DiscoveryFailure("GENERATION_EXPIRED")
             summary = _scoped_context(record, generation, captures.get(key), now) if body.observe else None
@@ -528,6 +536,7 @@ class MarketSummaryObservations:
                          if summary else "UNAVAILABLE"),
                 price=summary.field_quality["mark_price"] if summary else "UNAVAILABLE",
                 funding=summary.field_quality["funding_rate"] if summary else "UNAVAILABLE",
+                book_quality=book.status if book else "UNAVAILABLE",
                 book_fingerprint=book.observation_fingerprint if book else None,
                 book_valid_until=book.valid_until if book else None,
             )
