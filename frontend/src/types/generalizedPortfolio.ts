@@ -148,7 +148,7 @@ export interface GeneralizedPortfolioExecutionResult {
   execution: {
     legs: { identity: MarketUniverseIdentity; amm_model: AssetAmmModel; allocation: PortfolioAllocation;
       status: keyof typeof portfolioLegStatuses; ending: EndingCapital; simulation: {
-        scenario: string; engine_version: string; run_fingerprint: string; dataset_fingerprint: string;
+        scenario: string; engine_version: string; run_fingerprint: string; dataset_fingerprint: string; simulated: true;
         metrics: { frame_count: number; fill_count: number };
         vault: { mode: 'PAPER'; net_pnl_quote: string };
       } }[];

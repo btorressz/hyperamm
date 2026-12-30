@@ -8,6 +8,7 @@ export const operations = {
   analyze_portfolio_research: 'Portfolio analysis', stress_portfolio_research: 'Portfolio stress',
   terminal_portfolio_research: 'Portfolio terminal',
   run_generalized_portfolio: 'Generalized portfolio run',
+  stress_generalized_portfolio: 'Generalized portfolio stress',
 };
 const states = ['PREPARED','RUNNING','COMPLETED','INTERRUPTED','REPLAYABLE','UNVERIFIABLE','CANCELED'];
 type Job = {

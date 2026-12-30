@@ -3,6 +3,8 @@ import { checkedMarketSummaries, checkedScopedObservations, checkedScopedObserva
   marketSummariesByteLimit, scopedObservationCohortSize, type MarketSummaryScope } from '../utils/marketSummaries';
 import type {PortfolioDraft,Preview,TerminalRequest,TerminalResult} from '../types/portfolioResearch';
 import type { GeneralizedPortfolioDraft, GeneralizedPortfolioRunRequest } from '../types/generalizedPortfolio';
+import type { GeneralizedPortfolioStressRequest } from '../types/generalizedPortfolioStress';
+import { checkedGeneralizedPortfolioStress } from '../utils/generalizedPortfolioStress';
 import { checkedGeneralizedPortfolioPreview, checkedGeneralizedPortfolioResult, generalizedPortfolioByteLimit,
   generalizedPortfolioRequestByteLimit, generalizedPortfolioResultByteLimit } from '../utils/generalizedPortfolio';
 import type {
@@ -408,6 +410,29 @@ export const api = {
       throw new Error(guidance[response.status] ?? 'Generalized portfolio execution is unavailable.');
     }
     const result = await checkedGeneralizedPortfolioResult(await readHistoricalJson(response, generalizedPortfolioResultByteLimit), request);
+    const jobId = response.headers.get('X-Research-Job-Id');
+    return {result, jobId: jobId && /^[0-9a-f]{32}$/.test(jobId) ? jobId : undefined};
+  },
+  generalizedPortfolioStress: async (request: GeneralizedPortfolioStressRequest, signal?: AbortSignal) => {
+    const body = JSON.stringify(request);
+    if (new TextEncoder().encode(body).byteLength > generalizedPortfolioRequestByteLimit)
+      throw new Error('Bound portfolio stress exceeds its request size limit.');
+    const response = await fetch(API + '/portfolio-research/generalized/stress', {
+      method: 'POST', body, signal, cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      const guidance: Record<number, string> = {
+        403: 'Portfolio stress is unavailable during read-only recovery.',
+        409: 'Market evidence expired or changed. Refresh the selections and validate again.',
+        413: 'Comparison exceeds its combined workload or evidence limit. Reduce frames or markets.',
+        422: 'Check shock targets, timing, magnitudes and modeled financial assumptions.',
+        429: 'Shared research worker busy. Try again after the current job finishes.',
+        503: 'Portfolio research service is unavailable.',
+      };
+      throw new Error(guidance[response.status] ?? 'Generalized portfolio stress is unavailable.');
+    }
+    const result = await checkedGeneralizedPortfolioStress(await readHistoricalJson(response, generalizedPortfolioResultByteLimit), request);
     const jobId = response.headers.get('X-Research-Job-Id');
     return {result, jobId: jobId && /^[0-9a-f]{32}$/.test(jobId) ? jobId : undefined};
   },
