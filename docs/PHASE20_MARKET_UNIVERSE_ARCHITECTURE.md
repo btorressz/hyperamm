@@ -47,3 +47,9 @@ Phase 20.0–20.1 scoped records have read-only presentation authority. Current 
 Phase 20.2 and 20.3 consume these retained scope bindings for independent capability decisions and selected public observations. [Capability and observation architecture](PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md) · [Milestone acceptance](PHASE20_0_1_ACCEPTANCE.md)
 
 Phase 20.4 adds a selected-market research binding through the same discovery owner. Existing legacy catalog limits continue to apply to the legacy path. The scoped path qualifies a retained market and its own generation before explicit PAPER admission. [Scoped PAPER architecture](PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md)
+
+## Phase 20.6 retained search
+
+Search and metadata filters run before pagination over the selected immutable inventory or namespace generation. The client can also search across the current inventory's already-retained namespace generations. Responses identify the scopes searched and distinguish retained matches, original retained rows, qualification and any verified source total. Search terms are case-normalized. Exact canonical identity lookup uses the original case and network-qualified identity. Scope qualification stays on demand.
+
+Filtered cursors bind the normalized query, filters, ordering and canonical tie-break. The retained-scope view additionally binds the searched generation set. The original unfiltered cursor format is preserved. Changed query semantics or retired generations require a fresh first page. [Explorer acceptance](PHASE20_6_EXPLORER_ACCEPTANCE.md)

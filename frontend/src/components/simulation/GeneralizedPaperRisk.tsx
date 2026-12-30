@@ -1,5 +1,5 @@
 import { useId } from 'react';
-import type { PaperFinancialView, FinancialSourceStatus, PaperRiskResult, ResearchMarginMode, ResearchRiskModel,
+import type { PaperFinancialView, FinancialSourceStatus, ObservedMarginPolicy, PaperRiskResult, ResearchMarginMode, ResearchRiskModel,
   ResearchRiskSettings, StressAssumption, StressField } from '../../types/marketRisk';
 import { maxResearchStresses, stressFields } from '../../types/marketRisk';
 import { accountingValue } from '../../utils/researchEvidence';
@@ -21,7 +21,7 @@ export const initialRiskDraft: RiskDraft = {
   leverage: '', ceiling: '', rate: '', stresses: [],
 };
 
-const marginModeLabels = {
+export const marginModeLabels = {
   ISOLATED: 'Isolated research',
   STRICT_ISOLATED: 'Strict isolated',
   NO_CROSS: 'Isolated with margin removal (no cross)',
@@ -55,15 +55,27 @@ function Fields({ entries }: { entries: [string, React.ReactNode][] }) {
   </dl>;
 }
 
-export function PaperFinancialEvidence({ evidence, current, loading, error }: {
-  evidence?: PaperFinancialView; current: boolean; loading: boolean; error?: string;
+export function ObservedMarginSchedule({ margin, thresholds }: { margin: ObservedMarginPolicy; thresholds?: string }) {
+  if (!margin.tiers.length) return null;
+  return <div>
+    <h4>Observed margin tiers</h4>
+    <p>Table {margin.table_id} · {margin.tier_source === 'EXPLICIT_TABLE' ? 'Exchange-reported tiers' : 'Documented table ID rule'}
+      {thresholds && ` · ${thresholds}`}</p>
+    <ul>{margin.tiers.map(tier => <li key={tier.lower_bound}>
+      Lower bound {accountingValue(tier.lower_bound)} · maximum leverage {tier.max_leverage}×
+    </li>)}</ul>
+  </div>;
+}
+
+export function PaperFinancialEvidence({ evidence, current, loading, error, embedded = false }: {
+  evidence?: PaperFinancialView; current: boolean; loading: boolean; error?: string; embedded?: boolean;
 }) {
   const observation = evidence?.observation;
   const collateral = observation?.collateral;
   const margin = observation?.margin;
   const issue = evidence?.source_constraint_reason;
   return <section aria-label="Public collateral and margin evidence">
-    <h3>Public collateral and margin evidence</h3>
+    {!embedded && <h3>Public collateral and margin evidence</h3>}
     <p role="status">{loading ? 'Loading public financial evidence…' : error ||
       (!evidence ? 'Financial metadata is unavailable for this selection.' : !current
         ? 'Financial evidence is stale. Refresh discovery to use current observations.'
@@ -77,18 +89,14 @@ export function PaperFinancialEvidence({ evidence, current, loading, error }: {
       ['Observed margin mode', marginModeLabels[observation.margin.mode]],
       ['Margin source', <>{observation.source} · <time dateTime={observation.metadata.observed_at}>{observation.metadata.observed_at}</time></>],
       ['Margin evidence', sourceLabels[observation.margin_status]],
+      ...(embedded ? [['Reference-price denomination', observation.documented_units?.price_denomination ??
+        'Provider quote denomination unverified'] as [string, React.ReactNode]] : []),
       ['Financial evidence valid until', <time dateTime={evidence.valid_until}>{evidence.valid_until}</time>],
     ]} />}
-    {margin && margin.tiers.length > 0 && <div>
-      <h4>Observed margin tiers</h4>
-      <p>Table {margin.table_id} · {margin.tier_source === 'EXPLICIT_TABLE' ? 'Exchange-reported tiers' : 'Documented table ID rule'}
-        {margin.tiers.length > 1 && issue !== 'RISK_SOURCE_UNSUPPORTED' &&
-          observation?.metadata.identity.instrument_type === 'CORE_PERP' && collateral?.symbol === 'USDC'
-          ? ' · published thresholds in USDC' : ''}</p>
-      <ul>{margin.tiers.map(tier => <li key={tier.lower_bound}>
-        Lower bound {accountingValue(tier.lower_bound)} · maximum leverage {tier.max_leverage}×
-      </li>)}</ul>
-    </div>}
+    {margin && <ObservedMarginSchedule margin={margin} thresholds={margin.tiers.length > 1 &&
+      issue !== 'RISK_SOURCE_UNSUPPORTED' && observation?.metadata.identity.instrument_type === 'CORE_PERP' &&
+      collateral?.symbol === 'USDC' ? 'published thresholds in USDC' : embedded && margin.tiers.length > 1 ?
+        'threshold denomination unqualified' : undefined} />}
     {!!observation?.issues.length && <ul>{observation.issues.map(code =>
       <li key={code}>{issueLabels[code as keyof typeof issueLabels]}</li>)}</ul>}
     {current && issue && <p>Source-constrained research is unavailable. {issue === 'RISK_SOURCE_UNSUPPORTED'

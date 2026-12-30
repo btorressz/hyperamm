@@ -270,6 +270,9 @@ def main(args):
                 expect(page.get_by_role("combobox", name="Namespace")).to_have_count(0)
                 discovery = page.request.get(origin + "/api/v1/market-universe/namespaces")
                 assert discovery.ok and discovery.json()["error"] == "DISABLED"
+                for query in ("namespaces?search=xyz", "markets?search=GOLD", "markets?coverage=RETAINED&search=GOLD"):
+                    searched = page.request.get(origin + "/api/v1/market-universe/" + query)
+                    assert searched.ok and searched.json()["error"] == "DISABLED"
                 observation = page.request.post(origin + "/api/v1/market-universe/scoped-observations", data={
                     "network": "MAINNET", "include_book": True,
                     "selections": [{"dex": "", "instrument_name": "BTC",

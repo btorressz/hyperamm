@@ -2,12 +2,14 @@ import { compareDecimal } from './format';
 import type { MarketCapabilityEvidence, MarketUniverseError, MarketUniverseIdentity, MarketUniverseNetwork,
   ScopedObservationSelection } from '../types/marketUniverse';
 import { checkedMarketUniverseIdentity, marketUniverseKey, marketUniverseTimestamp } from './marketUniverse';
+import { checkedFinancialObservation } from './marketRisk';
 import { researchFingerprint } from './researchFingerprint';
 
 export const marketSummariesByteLimit = 32_768;
 export const publicHourlyFundingCap = '0.005';
 export const marketSummaryRefreshMs = 20_000;
 export const marketSummaryLifetimeMs = 30_000;
+export const scopedObservationCohortSize = 12;
 const source = 'HYPERLIQUID_INFO_META_AND_ASSET_CTXS';
 const statuses = ['CURRENT', 'STALE', 'UNAVAILABLE', 'UNSUPPORTED', 'ERROR'] as const;
 const failures = [
@@ -169,38 +171,67 @@ export interface ScopedObservationResponse extends ReadOnly {
   schema_version: typeof scopedVersion;
   network: MarketUniverseNetwork;
   evaluated_at: string;
-  results: [{ capability: MarketCapabilityEvidence; context: ScopedContext | null; book: ScopedBook | null }];
+  results: ScopedObservationResult[];
 }
 
-export async function checkedScopedObservations(value: unknown, selection: ScopedObservationSelection): Promise<ScopedObservationResponse> {
+export interface ScopedObservationResult {
+  capability: MarketCapabilityEvidence;
+  context: ScopedContext | null;
+  book: ScopedBook | null;
+}
+
+export function checkedScopedObservations(value: unknown, selection: ScopedObservationSelection) {
+  return checkScopedObservations(value, [selection], true);
+}
+
+export function checkedScopedObservationCohort(value: unknown, selections: readonly ScopedObservationSelection[]) {
+  return checkScopedObservations(value, selections, false);
+}
+
+async function checkScopedObservations(value: unknown, selections: readonly ScopedObservationSelection[],
+  allowBook: boolean): Promise<ScopedObservationResponse> {
+  if (!selections.length || selections.length > scopedObservationCohortSize) malformed();
+  const network = selections[0].metadata.identity.network;
+  if (!object(value) || !readOnly(value) || value.schema_version !== scopedVersion || value.network !== network ||
+      !Array.isArray(value.results) || value.results.length !== selections.length) malformed();
+  const { results, evaluated_at: evaluatedAt } = value;
+  const evaluated = marketUniverseTimestamp(value.evaluated_at);
+  await Promise.all(selections.map((target, index) =>
+    checkScopedResult(results[index], target, network, evaluatedAt, evaluated, allowBook)));
+  return value as unknown as ScopedObservationResponse;
+}
+
+async function checkScopedResult(result: unknown, selection: ScopedObservationSelection,
+  network: MarketUniverseNetwork, evaluatedAt: unknown, evaluated: bigint, allowBook: boolean) {
   const { generation, metadata, metadataFingerprint } = selection;
   const generationBinding = {
     version: scopedVersion, generation_id: generation.generation_id, source_fingerprint: generation.source_fingerprint,
   };
-  const network = metadata.identity.network;
   const identityKey = marketUniverseKey(metadata.identity);
-  if (!object(value) || !readOnly(value) || value.schema_version !== scopedVersion || value.network !== network ||
-      !Array.isArray(value.results) || value.results.length !== 1 || !object(value.results[0])) malformed();
-  const evaluated = marketUniverseTimestamp(value.evaluated_at);
   const deadline = marketUniverseTimestamp(generation.expires_at);
-  if (evaluated < marketUniverseTimestamp(generation.created_at) || evaluated >= deadline) malformed();
+  if (metadata.identity.network !== network || !object(result) ||
+      evaluated < marketUniverseTimestamp(generation.created_at) || evaluated >= deadline) malformed();
 
-  const { capability, context, book } = value.results[0];
+  const { capability, context, book } = result;
   const bound = (row: Record<string, unknown>) =>
     marketUniverseKey(checkedMarketUniverseIdentity(row.identity, network)) === identityKey &&
     row.universe_index === metadata.universe_index && row.metadata_fingerprint === metadataFingerprint;
   if (!object(capability) || capability.schema_version !== scopedVersion || !bound(capability) ||
       capability.source_coin !== metadata.source_coin || capability.generation_id !== generation.generation_id ||
       !digest(capability.source_fingerprint) || capability.source_fingerprint !== generation.source_fingerprint ||
-      capability.metadata_observed_at !== metadata.observed_at || capability.evaluated_at !== value.evaluated_at ||
+      capability.metadata_observed_at !== metadata.observed_at || capability.evaluated_at !== evaluatedAt ||
       marketUniverseTimestamp(capability.valid_until) !== deadline || !object(capability.decisions) ||
       (capability.financial_valid_until !== null && marketUniverseTimestamp(capability.financial_valid_until) > deadline) ||
       !object(capability.readiness) || !limitations(capability.limitations)) malformed();
+  if (capability.financial_source != null) checkedFinancialObservation(capability.financial_source, metadata, metadataFingerprint);
   for (const key of decisionKeys) {
     const decision = capability.decisions[key];
     if (!object(decision) || !includes(['AVAILABLE', 'UNAVAILABLE', 'STALE', 'RESTRICTED', 'ELIGIBLE'], decision.status) ||
-        !code(decision.reason) || decision.evaluated_at !== value.evaluated_at ||
+        !code(decision.reason) || decision.evaluated_at !== evaluatedAt ||
+        (decision.evidence !== undefined && (!Array.isArray(decision.evidence) ||
+          decision.evidence.length > 8 || !decision.evidence.every(digest))) ||
         (decision.valid_until !== null && marketUniverseTimestamp(decision.valid_until) > deadline) ||
+        (key === 'PAPER_ELIGIBLE' && decision.status === 'ELIGIBLE') ||
         ((key === 'OPERATIONAL_ELIGIBLE' || key === 'VENUE_ACCEPTED') && decision.status !== 'RESTRICTED')) malformed();
   }
   const readiness = capability.readiness;
@@ -243,7 +274,7 @@ export async function checkedScopedObservations(value: unknown, selection: Scope
         await researchFingerprint({ ...capture, ...generationBinding }) !== fingerprint)) malformed();
   }
   if (book !== null) {
-    if (!object(book) || !readOnly(book) || !includes(fieldQualities, book.status) || !code(book.reason) ||
+    if (!allowBook || !object(book) || !readOnly(book) || !includes(fieldQualities, book.status) || !code(book.reason) ||
         book.source !== 'HYPERLIQUID_INFO_L2_BOOK' || book.price_unit !== 'PROVIDER_QUOTE_PER_BASE' || book.size_unit !== 'BASE' ||
         !object(book.field_status) || !Array.isArray(book.limitations) || book.limitations.length > 8 ||
         !book.limitations.every(item => typeof item === 'string' && item.length <= 160)) malformed();
@@ -269,7 +300,27 @@ export async function checkedScopedObservations(value: unknown, selection: Scope
       }) !== fingerprint) malformed();
     }
   }
-  return value as unknown as ScopedObservationResponse;
+}
+
+export const scopedFinancialSorts = {
+  mark_price: 'Mark price', funding_rate: 'Hourly funding',
+  mark_change_vs_previous_day_percent: 'Previous-day reference movement',
+  day_notional_volume: 'Reported day notional volume', open_interest_base: 'Base-unit open interest',
+} as const;
+export type ScopedFinancialSort = keyof typeof scopedFinancialSorts;
+
+export function scopedFinancialValue(result: ScopedObservationResult | undefined, field: ScopedFinancialSort,
+  current: (validUntil: string | null | undefined) => boolean) {
+  const context = result?.context;
+  return context?.field_quality[field] === 'CURRENT' && current(context.valid_until) ? context[field] : null;
+}
+
+export function compareScopedFinancial(a: ScopedObservationResult | undefined, b: ScopedObservationResult | undefined,
+  field: ScopedFinancialSort, direction: 'ASC' | 'DESC', current: (validUntil: string | null | undefined) => boolean) {
+  const left = scopedFinancialValue(a, field, current);
+  const right = scopedFinancialValue(b, field, current);
+  if (left === null || right === null) return Number(left === null) - Number(right === null);
+  return compareDecimal(left, right) * (direction === 'ASC' ? 1 : -1);
 }
 
 export function observedNumber(value: string | null | undefined, unit?: '%' | 'compact'): string {

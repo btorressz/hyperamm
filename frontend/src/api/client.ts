@@ -1,5 +1,6 @@
 import type { RecoveryReport } from "../components/settings/RecoveryStatus";
-import { checkedMarketSummaries, checkedScopedObservations, marketSummariesByteLimit, type MarketSummaryScope } from '../utils/marketSummaries';
+import { checkedMarketSummaries, checkedScopedObservations, checkedScopedObservationCohort,
+  marketSummariesByteLimit, scopedObservationCohortSize, type MarketSummaryScope } from '../utils/marketSummaries';
 import type {PortfolioDraft,Preview,TerminalRequest,TerminalResult} from '../types/portfolioResearch';
 import type {
   MarketResearchComparisonRequest, MarketResearchComparisonResult,
@@ -113,9 +114,20 @@ async function discoveryPage(
   if (request.network) query.set('network', request.network);
   if (request.cursor) query.set('cursor', request.cursor);
   if (request.expectedGenerationId) query.set('expected_generation_id', request.expectedGenerationId);
+  if (request.search) query.set('search', request.search);
   if ('dex' in request) {
-    query.set('dex', request.dex);
+    if (request.coverage) query.set('coverage', request.coverage);
+    else query.set('dex', request.dex);
     if (request.inventoryGenerationId) query.set('inventory_generation_id', request.inventoryGenerationId);
+    if (request.exactIdentity) query.set('exact_identity', request.exactIdentity);
+    if (request.instrumentType) query.set('instrument_type', request.instrumentType);
+    if (request.listing) query.set('listing', request.listing);
+    if (request.metadataStatus) query.set('metadata_status', request.metadataStatus);
+    if (request.tradingState) query.set('trading_state', request.tradingState);
+    if (request.researchPayoff) query.set('research_payoff', request.researchPayoff);
+    if (request.lifecycle) query.set('lifecycle', request.lifecycle);
+    if (request.sort) query.set('sort', request.sort);
+    if (request.direction) query.set('direction', request.direction);
   }
   const response = await fetch(`${API}/market-universe/${resource}?${query}`, {
     method: 'GET', cache: 'no-store', signal,
@@ -227,6 +239,28 @@ function rejectedPaperDraft(wire: unknown, status: number,
   throw new Error(fallback);
 }
 
+async function scopedObservationRequest(selections: readonly ScopedObservationSelection[], includeBook: boolean,
+  refresh: boolean, signal?: AbortSignal) {
+  const response = await fetch(API + '/market-universe/scoped-observations', {
+    method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      network: selections[0].metadata.identity.network, include_book: includeBook, refresh,
+      selections: selections.map(({ generation, metadata, metadataFingerprint }) => ({
+        dex: metadata.identity.dex, instrument_name: metadata.identity.instrument_name,
+        generation_id: generation.generation_id, metadata_fingerprint: metadataFingerprint,
+      })),
+    }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    if (response.status === 409) return null;
+    if (response.status === 429) throw new Error('Public observation capacity is busy. Try again shortly.');
+    throw new Error('Public market evidence is unavailable.');
+  }
+  const wire = await readHistoricalJson(response, marketSummariesByteLimit * selections.length);
+  return includeBook ? checkedScopedObservations(wire, selections[0]) : checkedScopedObservationCohort(wire, selections);
+}
+
 export const api = {
   recoveryStatus: async (signal: AbortSignal): Promise<RecoveryReport> => {
     const report = await historicalRequest<RecoveryReport>('/recovery/status', {signal, cache: 'no-store'}, 8192);
@@ -255,24 +289,16 @@ export const api = {
     }
     return checkedMarketSummaries(await readHistoricalJson(response, marketSummariesByteLimit), scope);
   },
-  scopedObservations: async (selection: ScopedObservationSelection, refresh: boolean, signal?: AbortSignal) => {
-    const { generation, metadata, metadataFingerprint } = selection;
-    const response = await fetch(API + '/market-universe/scoped-observations', {
-      method: 'POST', cache: 'no-store', signal, headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        network: metadata.identity.network, include_book: true, refresh,
-        selections: [{
-          dex: metadata.identity.dex, instrument_name: metadata.identity.instrument_name,
-          generation_id: generation.generation_id, metadata_fingerprint: metadataFingerprint,
-        }],
-      }),
-    });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      if (response.status === 409) return null;
-      throw new Error('Public market evidence is unavailable.');
-    }
-    return checkedScopedObservations(await readHistoricalJson(response, marketSummariesByteLimit), selection);
+  scopedObservations: (selection: ScopedObservationSelection, refresh: boolean, signal?: AbortSignal) =>
+    scopedObservationRequest([selection], true, refresh, signal),
+  scopedObservationCohort: (selections: readonly ScopedObservationSelection[], refresh: boolean, signal?: AbortSignal) => {
+    if (!selections.length || selections.length > scopedObservationCohortSize || selections.some(row =>
+      row.generation.generation_id !== selections[0].generation.generation_id ||
+      row.metadata.identity.network !== selections[0].metadata.identity.network ||
+      row.metadata.identity.dex !== selections[0].metadata.identity.dex) ||
+      new Set(selections.map(row => row.metadata.identity.instrument_name)).size !== selections.length)
+      throw new Error('Select a bounded observation page from a single market generation.');
+    return scopedObservationRequest(selections, false, refresh, signal);
   },
   scopedPaperProfile: async (selection: ScopedObservationSelection, resolveCollateral: boolean, signal?: AbortSignal) => {
     const body = { identity: selection.metadata.identity, scoped_selection: scopedPaperSelection(selection),

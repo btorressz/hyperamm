@@ -1,8 +1,9 @@
 import type {
   DiscoveryPageRequest, MarketNamespace, MarketUniverseIdentity, MarketUniverseMetadata, MarketUniverseNetwork, MarketUniverseResponse,
-  ScopedMarketPage, ScopedMarketPageRequest, ScopedMarketRecord, ScopedObservationSelection,
+  ScopedMarketGeneration, ScopedMarketPage, ScopedMarketPageRequest, ScopedMarketRecord, ScopedObservationSelection,
 } from '../types/marketUniverse';
 import type { ScopedObservationResponse } from './marketSummaries';
+import { checkedScopedFinancialMetadata } from './marketRisk';
 
 export const marketUniverseByteLimit = 5_000_000;
 const maxRecords = 4096;
@@ -162,9 +163,23 @@ const scopedStatuses: readonly string[] = ['AVAILABLE', 'PARTIAL', 'UNAVAILABLE'
 const generationId = (x: unknown) => typeof x === 'string' && /^[a-f0-9]{32}$/.test(x);
 const evidenceCode = (x: unknown) => typeof x === 'string' && /^[A-Z][A-Z0-9_]{0,47}$/.test(x);
 const count = (x: unknown): x is number => integer(x, 0, 8192);
+const retainedCount = (x: unknown): x is number => integer(x, 0, 12_288);
 const cursorToken = (x: unknown) => typeof x === 'string' && x.length > 0 && x.length <= 512 && !/[^A-Za-z0-9_-]/.test(x);
 const tradingStates: readonly string[] = ['UNKNOWN', 'DELISTED', 'HALTED', 'PAUSED'];
 type PageScope = Omit<ScopedMarketPageRequest, 'dex'> & { dex?: string };
+
+function checkedGeneration(value: unknown, network: MarketUniverseNetwork): ScopedMarketGeneration {
+  if (!object(value) || value.schema_version !== scopedVersion || value.network !== network ||
+      !generationId(value.generation_id) ||
+      (value.source_fingerprint !== null && !digest(value.source_fingerprint)) ||
+      (value.inventory_fingerprint != null && !digest(value.inventory_fingerprint)) ||
+      typeof value.inventory_complete !== 'boolean' || typeof value.records_complete !== 'boolean' ||
+      (value.inventory_generation_id !== null && !generationId(value.inventory_generation_id))) malformed();
+  const created = marketUniverseTimestamp(value.created_at);
+  if (marketUniverseTimestamp(value.expires_at) <= created ||
+      (value.observed_at != null && marketUniverseTimestamp(value.observed_at) > created)) malformed();
+  return value as unknown as ScopedMarketGeneration;
+}
 
 function checkedScopedPage(value: unknown, expected: PageScope): ScopedMarketPage<unknown> {
   if (!object(value) || value.schema_version !== scopedVersion || !hasNoTradeAuthority(value) ||
@@ -173,24 +188,26 @@ function checkedScopedPage(value: unknown, expected: PageScope): ScopedMarketPag
       typeof value.status !== 'string' || !scopedStatuses.includes(value.status) ||
       !Array.isArray(value.records) || value.records.length > expected.pageSize ||
       (value.next_cursor !== null && (!cursorToken(value.next_cursor) || value.records.length !== expected.pageSize)) ||
-      !count(value.qualified_count) ||
+      !retainedCount(value.qualified_count) ||
       (value.total_count !== null && (!count(value.total_count) || value.total_count < value.records.length ||
         value.total_count < value.qualified_count)) ||
+      (value.retained_count != null && (!retainedCount(value.retained_count) || value.retained_count < value.qualified_count ||
+        (value.total_count !== null && value.retained_count !== value.total_count))) ||
+      (value.match_count != null && (!retainedCount(value.match_count) || value.match_count < value.records.length ||
+        (retainedCount(value.retained_count) && value.match_count > value.retained_count))) ||
       typeof value.page_complete !== 'boolean' || (value.error !== null && !evidenceCode(value.error))) malformed();
-  const { generation } = value;
-  if (generation === null) {
+  if (value.generation === null) {
     if (value.status === 'AVAILABLE' || value.records.length > 0 || value.next_cursor !== null) malformed();
   } else {
-    if (!object(generation) || generation.schema_version !== scopedVersion || generation.network !== value.network ||
-        !generationId(generation.generation_id) ||
-        (generation.source_fingerprint === null ? value.records.length > 0 : !digest(generation.source_fingerprint)) ||
-        typeof generation.inventory_complete !== 'boolean' ||
-        typeof generation.records_complete !== 'boolean' ||
+    const generation = checkedGeneration(value.generation, value.network);
+    if ((generation.source_fingerprint === null && value.records.length > 0) ||
         (generation.records_complete !== (value.total_count !== null)) ||
-        (generation.inventory_generation_id !== null && !generationId(generation.inventory_generation_id)) ||
         (expected.expectedGenerationId && generation.generation_id !== expected.expectedGenerationId)) malformed();
-    if (marketUniverseTimestamp(generation.expires_at) <= marketUniverseTimestamp(generation.created_at)) malformed();
-    if (expected.dex === undefined) {
+    if (expected.coverage) {
+      if (generation.scope !== 'RETAINED_MARKETS' || generation.dex !== null || generation.records_complete ||
+          generation.namespace_metadata_complete !== null ||
+          (expected.inventoryGenerationId && generation.inventory_generation_id !== expected.inventoryGenerationId)) malformed();
+    } else if (expected.dex === undefined) {
       if (generation.scope !== 'NAMESPACE_INVENTORY' || generation.dex !== null ||
           generation.inventory_generation_id !== generation.generation_id ||
           generation.namespace_metadata_complete !== null) malformed();
@@ -206,12 +223,14 @@ function checkedScopedPage(value: unknown, expected: PageScope): ScopedMarketPag
 export function checkedMarketNamespacePage(value: unknown, expected: DiscoveryPageRequest):
   ScopedMarketPage<MarketNamespace> {
   const page = checkedScopedPage(value, expected);
+  const search = expected.search?.trim().toLowerCase();
   let previousDex: string | undefined;
   for (const row of page.records) {
     if (!object(row) || (row.dex !== '' && !namespacePart(row.dex, 32)) ||
         !count(row.provider_index) || (row.dex === '' ? row.provider_index !== 0 : row.provider_index === 0) ||
         row.instrument_type !== (row.dex ? 'HIP3_PERP' : 'CORE_PERP') ||
         (row.status !== 'AWAITING_QUALIFICATION' && row.status !== 'CONFLICT') ||
+        (search && !(row.dex || 'core').toLowerCase().includes(search)) ||
         (previousDex !== undefined && row.dex <= previousDex)) malformed();
     previousDex = row.dex;
   }
@@ -220,18 +239,53 @@ export function checkedMarketNamespacePage(value: unknown, expected: DiscoveryPa
 
 export function checkedScopedMarketPage(value: unknown, expected: ScopedMarketPageRequest): ScopedMarketPage<ScopedMarketRecord> {
   const page = checkedScopedPage(value, expected);
+  const scopes = new Map<string, ScopedMarketGeneration>();
+  if (expected.coverage) {
+    const searched = page.searched_scopes;
+    if (page.generation && !Array.isArray(searched)) malformed();
+    if (searched !== undefined) {
+      if (!Array.isArray(searched) || searched.length > 16 || (!page.generation && searched.length)) malformed();
+      for (const value of searched) {
+        const generation = checkedGeneration(value, page.network);
+        if (generation.scope !== 'NAMESPACE_METADATA' || generation.namespace_metadata_complete !== true ||
+            !generation.source_fingerprint || generation.dex === null ||
+            (generation.dex !== '' && !namespacePart(generation.dex, 32)) || scopes.has(generation.dex) ||
+            generation.inventory_generation_id !== page.generation!.inventory_generation_id ||
+            marketUniverseTimestamp(generation.expires_at) < marketUniverseTimestamp(page.generation!.expires_at)) malformed();
+        scopes.set(generation.dex, generation);
+      }
+    }
+  }
   let previousKey = '';
-  const indices = new Set<number>();
+  let previousSort: number | undefined;
+  const indices = new Set<string>();
+  const keys = new Set<string>();
+  const direction = expected.direction === 'DESC' ? -1 : 1;
+  const sort = expected.sort === 'ASSET_INDEX' ? 'universe_index' : expected.sort === 'SIZE_DECIMALS' ? 'sz_decimals' : undefined;
   for (const row of page.records) {
     if (!object(row) || !digest(row.metadata_fingerprint) ||
         typeof row.trading_state !== 'string' || !tradingStates.includes(row.trading_state) ||
-        !Array.isArray(row.changes) || row.changes.length > 16 || !row.changes.every(evidenceCode)) malformed();
+        !Array.isArray(row.changes) || row.changes.length > 16 || !row.changes.every(evidenceCode) ||
+        (row.research_payoff !== undefined && row.research_payoff !== 'LINEAR_HYPOTHETICAL' &&
+          row.research_payoff !== 'UNSUPPORTED')) malformed();
+    if (row.financial !== undefined) checkedScopedFinancialMetadata(row.financial);
     const metadata = checkedOfficialMarketMetadata(row.metadata, page.network);
-    marketUniverseTimestamp(metadata.observed_at);
+    const observed = marketUniverseTimestamp(metadata.observed_at);
     const key = marketUniverseKey(metadata.identity);
-    if (metadata.identity.dex !== expected.dex || key <= previousKey || indices.has(metadata.universe_index)) malformed();
+    const index = `${metadata.identity.dex}:${metadata.universe_index}`;
+    const generation = expected.coverage ? scopes.get(metadata.identity.dex) : page.generation;
+    if (!generation || generation.dex !== metadata.identity.dex ||
+        (generation.observed_at && marketUniverseTimestamp(generation.observed_at) !== observed) ||
+        keys.has(key) || indices.has(index) || (expected.exactIdentity && key !== expected.exactIdentity)) malformed();
+    if (sort) {
+      const current = metadata[sort];
+      if (previousSort !== undefined && ((current - previousSort) * direction < 0 ||
+          (current === previousSort && key <= previousKey))) malformed();
+      previousSort = current;
+    } else if (previousKey && (direction === 1 ? key <= previousKey : key >= previousKey)) malformed();
     previousKey = key;
-    indices.add(metadata.universe_index);
+    keys.add(key);
+    indices.add(index);
   }
   return page as ScopedMarketPage<ScopedMarketRecord>;
 }

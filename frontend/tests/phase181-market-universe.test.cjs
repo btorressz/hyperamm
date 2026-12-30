@@ -6,7 +6,8 @@ const { api } = load('api/client.js');
 const { checkedMarketUniverse, checkedMarketNamespacePage, checkedScopedMarketPage, marketUniverseKey,
   marketCatalogDeadline, marketResearchAvailability, matchesMarketResearchHandoff } = load('utils/marketUniverse.js');
 const { researchMarketIds } = load('utils/researchMarkets.js');
-const { checkedScopedObservations } = load('utils/marketSummaries.js');
+const { checkedScopedObservations, compareScopedFinancial, scopedFinancialValue,
+  scopedObservationCohortSize } = load('utils/marketSummaries.js');
 const { researchFingerprint } = load('utils/researchFingerprint.js');
 
 const contract_version = 'phase180b-v2';
@@ -241,7 +242,45 @@ test('Phase 20 client issues an abortable, generation-bound discovery GET', asyn
   assert.deepEqual(init, { method: 'GET', cache: 'no-store', signal });
 });
 
-test('Scoped observations bind to the selected market generation with independent mark and funding quality', async t => {
+test('Explorer keeps filtered matches separate from qualified and retained records', async t => {
+  const wire = { ...scopedMarkets(), total_count: 200, qualified_count: 200, retained_count: 200, match_count: 1 };
+  const request = { dex: 'xyz', pageSize: 12, expectedGenerationId: marketGenerationId,
+    exactIdentity: 'HYPERLIQUID:MAINNET:HIP3_PERP:xyz:BTC', listing: 'LISTED', metadataStatus: 'CURRENT',
+    tradingState: 'UNKNOWN', researchPayoff: 'LINEAR_HYPOTHETICAL', lifecycle: 'CHANGED',
+    sort: 'SIZE_DECIMALS', direction: 'DESC', inventoryGenerationId };
+  const mock = t.mock.method(globalThis, 'fetch', () => new Response(JSON.stringify(wire)));
+  const page = await api.scopedMarkets(request);
+  assert.equal(page.match_count, 1);
+  assert.equal(page.retained_count, 200);
+  const query = new URL(mock.mock.calls[0].arguments[0], 'http://localhost').searchParams;
+  assert.deepEqual(Object.fromEntries(query), {
+    page_size: '12', expected_generation_id: marketGenerationId, dex: 'xyz', inventory_generation_id: inventoryGenerationId,
+    exact_identity: request.exactIdentity, listing: 'LISTED', metadata_status: 'CURRENT', trading_state: 'UNKNOWN',
+    research_payoff: 'LINEAR_HYPOTHETICAL', lifecycle: 'CHANGED', sort: 'SIZE_DECIMALS', direction: 'DESC',
+  });
+  assert.throws(() => checkedScopedMarketPage({ ...wire, match_count: 201 }, request), /Invalid or unsupported/);
+  assert.throws(() => checkedScopedMarketPage(wire, { ...request, exactIdentity: request.exactIdentity.toLowerCase() }),
+    /Invalid or unsupported/);
+});
+
+test('Explorer retained market pages keep cross-DEX identities and bind rows to qualified scopes', () => {
+  const hip = scopedMarkets();
+  const core = { ...hip.records[0], metadata: available().catalog.records[0] };
+  const coreGeneration = { ...hip.generation, generation_id: '3'.repeat(32), dex: '' };
+  const wire = { ...hip, qualified_count: 2, total_count: null, retained_count: 2, match_count: 2,
+    records: [core, ...hip.records], searched_scopes: [coreGeneration, hip.generation], generation: {
+      ...hip.generation, generation_id: '4'.repeat(32), scope: 'RETAINED_MARKETS', dex: null,
+      records_complete: false, namespace_metadata_complete: null,
+    } };
+  const request = { dex: '', coverage: 'RETAINED', pageSize: 12, inventoryGenerationId, expectedGenerationId: wire.generation.generation_id };
+  assert.deepEqual(checkedScopedMarketPage(wire, request).records.map(row => row.metadata.source_coin), ['BTC', 'xyz:BTC']);
+  assert.throws(() => checkedScopedMarketPage({ ...wire, searched_scopes: [hip.generation] }, request), /Invalid or unsupported/);
+  assert.throws(() => checkedScopedMarketPage({ ...wire, records: [...wire.records].reverse() }, request), /Invalid or unsupported/);
+  assert.deepEqual(checkedScopedMarketPage({ ...wire, records: [...wire.records].reverse() }, { ...request, direction: 'DESC' })
+    .records.map(row => row.metadata.source_coin), ['xyz:BTC', 'BTC']);
+});
+
+async function scopedObservationFixture() {
   const { generation, records: [record] } = scopedMarkets();
   const { metadata } = record;
   const selection = { generation, metadata, metadataFingerprint: digest };
@@ -290,6 +329,11 @@ test('Scoped observations bind to the selected market generation with independen
       context: { ...context, observation_fingerprint }, book: null,
     }],
   };
+  return { wire, selection, generationBinding, version };
+}
+
+test('Scoped observations bind to the selected market generation with independent mark and funding quality', async t => {
+  const { wire, selection } = await scopedObservationFixture();
   assert.deepEqual(await checkedScopedObservations(wire, selection), wire);
   for (const mutation of [
     row => { row.capability.generation_id = inventoryGenerationId; },
@@ -315,4 +359,64 @@ test('Scoped observations bind to the selected market generation with independen
     selections: [{ dex: 'xyz', instrument_name: 'BTC', generation_id: marketGenerationId, metadata_fingerprint: digest }] });
   mock.mock.mockImplementation(() => new Response(null, { status: 409 }));
   assert.equal(await api.scopedObservations(selection, true, signal), null);
+});
+
+test('Visible scoped observations batch bounded context selections and validate every row against its identity', async t => {
+  const { wire, selection, generationBinding, version } = await scopedObservationFixture();
+  const selections = await Promise.all(Array.from({ length: scopedObservationCohortSize }, async (_, index) => {
+    const target = structuredClone(selection);
+    const instrument_name = `BTC${index}`;
+    target.metadata.identity.instrument_name = instrument_name;
+    target.metadata.source_coin = `xyz:${instrument_name}`;
+    target.metadata.universe_index = index;
+    target.metadataFingerprint = await researchFingerprint(target.metadata);
+    return target;
+  }));
+  const results = await Promise.all(selections.map(async ({ metadata, metadataFingerprint }) => {
+    const row = structuredClone(wire.results[0]);
+    const binding = { identity: metadata.identity, universe_index: metadata.universe_index,
+      metadata_fingerprint: metadataFingerprint };
+    Object.assign(row.capability, binding, { source_coin: metadata.source_coin });
+    Object.assign(row.context, binding);
+    const { observation_fingerprint, ...captured } = row.context;
+    row.context.observation_fingerprint = await researchFingerprint({ ...captured, ...generationBinding, version });
+    return row;
+  }));
+  const response = { ...wire, results };
+  const mock = t.mock.method(globalThis, 'fetch', () => new Response(JSON.stringify(response)));
+  assert.deepEqual(await api.scopedObservationCohort(selections, false), response);
+  const body = JSON.parse(mock.mock.calls[0].arguments[1].body);
+  assert.equal(body.include_book, false);
+  assert.equal(body.selections.length, scopedObservationCohortSize);
+  assert.equal(body.selections.at(-1).instrument_name, 'BTC11');
+  assert.throws(() => api.scopedObservationCohort([...selections, selection], false), /bounded observation page/);
+  assert.throws(() => api.scopedObservationCohort([selections[0], selections[0]], false), /bounded observation page/);
+  assert.equal(mock.mock.calls.length, 1);
+  mock.mock.mockImplementation(() => new Response(JSON.stringify({ ...wire, results: [...results].reverse() })));
+  await assert.rejects(api.scopedObservationCohort(selections, false), /Invalid market observations/);
+  results[0].book = {};
+  mock.mock.mockImplementation(() => new Response(JSON.stringify(response)));
+  await assert.rejects(api.scopedObservationCohort(selections, false), /Invalid market observations/);
+});
+
+test('Scoped financial sorting keeps invalid and expired observations after valid zeroes in either direction', async () => {
+  const { wire } = await scopedObservationFixture();
+  const missing = wire.results[0];
+  const row = (funding_rate, valid_until) => ({
+    ...missing,
+    context: { ...missing.context, funding_rate, valid_until, field_quality: { ...missing.context.field_quality, funding_rate: 'CURRENT' } },
+  });
+  const now = Date.parse('2026-11-18T20:00:10Z');
+  const current = deadline => Date.parse(deadline) > now;
+  const cutoff = missing.context.valid_until;
+  const zero = row('0', cutoff);
+  const positive = row('0.000000000000000001', cutoff);
+  const expired = row('0.000000000000000002', '2026-11-18T20:00:09Z');
+  assert.equal(scopedFinancialValue(expired, 'funding_rate', current), null);
+  assert.equal(scopedFinancialValue(missing, 'funding_rate', current), null);
+  assert.equal(scopedFinancialValue(zero, 'funding_rate', current), '0');
+  assert.deepEqual([missing, positive, expired, zero].sort((a, b) =>
+    compareScopedFinancial(a, b, 'funding_rate', 'ASC', current)), [zero, positive, missing, expired]);
+  assert.deepEqual([expired, zero, missing, positive].sort((a, b) =>
+    compareScopedFinancial(a, b, 'funding_rate', 'DESC', current)), [positive, zero, expired, missing]);
 });

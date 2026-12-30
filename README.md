@@ -5,9 +5,9 @@
 
 > **Open source · active development · local/single-operator architecture.** This repository is an engineering and research project, **not** a production-ready trading service, investment product, custody system or verified profitable strategy. PAPER/DEMO is the default. Signed TESTNET is blocked after Audit 4.0H-B. No mainnet trading, withdrawal, transfer or bridging path is implemented.
 
-## Current project status — Phase 20 scoped PAPER research
+## Current project status — Phase 20 market research
 
-Market Explorer browses official Hyperliquid Core and HIP-3 namespaces through bounded server pages. Select a market to inspect its generation-bound capabilities, public context and indicative top-of-book evidence. A qualified selected market can open Generalized PAPER with its metadata generation. Choose an AMM, set a hypothetical reference and edit the scenario assumptions before checking eligibility and running a simulation. Saved PAPER receipts remain available in Research History. [Scoped PAPER architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_4_5_ACCEPTANCE.md)
+Market Explorer searches the retained Hyperliquid Core and HIP-3 inventory and filters each retained namespace before pagination. The results show coverage and offer public observations for a bounded page on request. Select a market to inspect its capabilities, indicative book, lifecycle and financial evidence. Open Generalized PAPER from a qualified selection to choose either AMM, prepare a hypothetical scenario, check eligibility and explicitly run the simulation. Saved receipts remain available in Research History. [Explorer acceptance](docs/PHASE20_6_EXPLORER_ACCEPTANCE.md) · [Scoped PAPER architecture](docs/PHASE20_GENERALIZED_PAPER_ARCHITECTURE.md)
 
 The merged Phase 19 implementation preserves completed research receipts, unsigned venue uncertainty and original historical dataset bytes in three independent private stores. The local maintenance CLI produces verified backups and separate read-only review copies. PR #115 records recovery acceptance and the remaining rollout gates. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Recovery runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 

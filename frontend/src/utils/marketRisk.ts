@@ -1,7 +1,7 @@
 import { compareDecimal } from './format';
-import type { MarketUniverseIdentity, MarketUniverseMetadata } from '../types/marketUniverse';
+import type { MarketUniverseIdentity, MarketUniverseMetadata, ScopedMarketRecord } from '../types/marketUniverse';
 import type {
-  FinancialEvidence, FinancialEvidenceSelection, FinancialObservation, FinancialUnit, ObservedCollateral,
+  FinancialEvidence, FinancialEvidenceSelection, FinancialObservation, FinancialUnit, ObservedCollateral, ObservedMarginPolicy,
   PaperFinancialView, PaperRiskResult, ResearchRiskModel, ResearchRiskSettings, ResearchMargin, StressAssumption,
 } from '../types/marketRisk';
 import {
@@ -112,6 +112,47 @@ export function checkSourceStatus(value: unknown) {
   return value;
 }
 
+function checkedObservedMarginPolicy(value: unknown, status: unknown): ObservedMarginPolicy {
+  const margin = wire(value);
+  checkResearchAuthority(margin);
+  if (!oneOf(margin.mode, observedModes) || (margin.reported_mode !== null &&
+      (typeof margin.reported_mode !== 'string' || margin.reported_mode.length > 40)) ||
+      (margin.only_isolated !== null && !boolean(margin.only_isolated)) ||
+      (margin.table_id !== null && !integer(margin.table_id, 1, maxTokenIndex)) ||
+      (margin.reported_max_leverage !== null && !integer(margin.reported_max_leverage, 1, 100)) ||
+      !Array.isArray(margin.tiers) || margin.tiers.length > 32) invalidFinancialEvidence();
+
+  let priorBound: string | null = null;
+  let priorLeverage = 100;
+  for (const item of margin.tiers) {
+    const tier = wire(item);
+    checkResearchAuthority(tier);
+    const lower = decimal(tier.lower_bound);
+    if (!integer(tier.max_leverage, 1, priorLeverage) ||
+        (priorBound === null ? lower !== '0' || tier.max_leverage !== margin.reported_max_leverage :
+          compareDecimal(lower, priorBound) <= 0)) invalidFinancialEvidence();
+    priorBound = lower;
+    priorLeverage = tier.max_leverage;
+  }
+  if (margin.tiers.length === 0) {
+    if (margin.tier_source !== null || status === 'SOURCE_OBSERVED') invalidFinancialEvidence();
+  } else if (!oneOf(margin.tier_source, ['EXPLICIT_TABLE', 'DOCUMENTED_TABLE_ID']) ||
+      !integer(margin.table_id, 1, maxTokenIndex) ||
+      (margin.table_id < 50 && (margin.tiers.length !== 1 || margin.table_id !== priorLeverage)) ||
+      (margin.table_id >= 50 && margin.tier_source === 'DOCUMENTED_TABLE_ID') ||
+      (margin.mode === 'UNKNOWN' && status === 'SOURCE_OBSERVED')) invalidFinancialEvidence();
+  return margin as unknown as ObservedMarginPolicy;
+}
+
+export function checkedScopedFinancialMetadata(value: unknown): NonNullable<ScopedMarketRecord['financial']> {
+  const observed = wire(value);
+  if ((observed.collateral_token_index !== null && !integer(observed.collateral_token_index, 0, maxTokenIndex)) ||
+      !oneOf(observed.collateral_status, ['UNRESOLVED', 'UNAVAILABLE', 'UNSUPPORTED']) ||
+      !oneOf(observed.margin_status, ['SOURCE_OBSERVED', 'UNAVAILABLE', 'UNSUPPORTED'])) invalidFinancialEvidence();
+  checkedObservedMarginPolicy(observed.margin, observed.margin_status);
+  return value as NonNullable<ScopedMarketRecord['financial']>;
+}
+
 export function checkedFinancialObservation(value: unknown, metadata: MarketUniverseMetadata, metadataFingerprint: string): FinancialObservation {
   const observation = wire(value);
   noAuthority(observation);
@@ -140,34 +181,7 @@ export function checkedFinancialObservation(value: unknown, metadata: MarketUniv
   } else if (observation.collateral_source !== null || observation.collateral_status === 'SOURCE_OBSERVED') {
     invalidFinancialEvidence();
   }
-  const margin = wire(observation.margin);
-  checkResearchAuthority(margin);
-  if (!oneOf(margin.mode, observedModes) || (margin.reported_mode !== null &&
-      (typeof margin.reported_mode !== 'string' || margin.reported_mode.length > 40)) ||
-      (margin.only_isolated !== null && !boolean(margin.only_isolated)) ||
-      (margin.table_id !== null && !integer(margin.table_id, 1, maxTokenIndex)) ||
-      (margin.reported_max_leverage !== null && !integer(margin.reported_max_leverage, 1, 100)) ||
-      !Array.isArray(margin.tiers) || margin.tiers.length > 32) invalidFinancialEvidence();
-
-  let priorBound: string | null = null;
-  let priorLeverage = 100;
-  for (const item of margin.tiers) {
-    const tier = wire(item);
-    checkResearchAuthority(tier);
-    const lower = decimal(tier.lower_bound);
-    if (!integer(tier.max_leverage, 1, priorLeverage) ||
-        (priorBound === null ? lower !== '0' || tier.max_leverage !== margin.reported_max_leverage :
-          compareDecimal(lower, priorBound) <= 0)) invalidFinancialEvidence();
-    priorBound = lower;
-    priorLeverage = tier.max_leverage;
-  }
-  if (margin.tiers.length === 0) {
-    if (margin.tier_source !== null || observation.margin_status === 'SOURCE_OBSERVED') invalidFinancialEvidence();
-  } else if (!oneOf(margin.tier_source, ['EXPLICIT_TABLE', 'DOCUMENTED_TABLE_ID']) ||
-      !integer(margin.table_id, 1, maxTokenIndex) ||
-      (margin.table_id < 50 && (margin.tiers.length !== 1 || margin.table_id !== priorLeverage)) ||
-      (margin.table_id >= 50 && margin.tier_source === 'DOCUMENTED_TABLE_ID') ||
-      (margin.mode === 'UNKNOWN' && observation.margin_status === 'SOURCE_OBSERVED')) invalidFinancialEvidence();
+  checkedObservedMarginPolicy(observation.margin, observation.margin_status);
   const checked = observation as unknown as FinancialObservation;
   if (checked.documented_units !== null) {
     const units = wire(checked.documented_units);

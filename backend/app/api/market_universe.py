@@ -48,7 +48,7 @@ from app.market_data.market_universe_discovery import (
 )
 from app.market_data.market_universe_scopes import (
     DEFAULT_PAGE_SIZE, MAX_CURSOR_LENGTH, MAX_PAGE_SIZE, DexName, GenerationId, InstrumentName,
-    NamespaceInventoryPage, ScopedMarketLookup, ScopedMarketPage,
+    MarketPageQuery, NamespaceInventoryPage, ScopedMarketLookup, ScopedMarketPage, SearchText,
 )
 from app.simulation.market_profiles import GeneralizedPrecisionError
 
@@ -118,6 +118,7 @@ Continuation = Annotated[str, Field(min_length=1, max_length=MAX_CURSOR_LENGTH)]
 class NamespaceSelection(ScopedSelection):
     page_size: PageSize = DEFAULT_PAGE_SIZE
     cursor: Continuation | None = None
+    search: SearchText = ""
 
 
 class MarketScopeSelection(ScopedSelection):
@@ -125,9 +126,15 @@ class MarketScopeSelection(ScopedSelection):
     inventory_generation_id: GenerationId | None = None
 
 
-class MarketPageSelection(MarketScopeSelection):
+class MarketPageSelection(MarketScopeSelection, MarketPageQuery):
     page_size: PageSize = DEFAULT_PAGE_SIZE
     cursor: Continuation | None = None
+
+    @model_validator(mode="after")
+    def validate_coverage(self):
+        if self.coverage == "RETAINED" and self.dex:
+            raise ValueError("Retained-scope search cannot select a single DEX")
+        return self
 
 
 class MarketMetadataSelection(MarketScopeSelection):
@@ -140,7 +147,7 @@ async def namespace_inventory(selection: Annotated[NamespaceSelection, Query()],
     response.headers.update(NO_STORE)
     return await _until_disconnect(request, source.namespace_inventory(
         network=selection.network or source.network, page_size=selection.page_size, cursor=selection.cursor,
-        expected_generation_id=selection.expected_generation_id,
+        expected_generation_id=selection.expected_generation_id, search=selection.search,
     ), "Namespace inventory request disconnected")
 
 
@@ -151,7 +158,7 @@ async def scoped_market_page(selection: Annotated[MarketPageSelection, Query()],
     return await _until_disconnect(request, source.market_page(
         network=selection.network or source.network, dex=selection.dex,
         inventory_generation_id=selection.inventory_generation_id, page_size=selection.page_size, cursor=selection.cursor,
-        expected_generation_id=selection.expected_generation_id,
+        expected_generation_id=selection.expected_generation_id, query=selection,
     ), "Market page request disconnected")
 
 
