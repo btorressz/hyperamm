@@ -808,7 +808,7 @@ class MarketUniverseDiscovery:
     def _scope_failure(network, error, response_type):
         return response_type(
             network=network, error=error,
-            status="RESTART_REQUIRED" if error == "GENERATION_EXPIRED" else "UNAVAILABLE",
+            status="RESTART_REQUIRED" if error in {"GENERATION_EXPIRED", "INVALID_CURSOR"} else "UNAVAILABLE",
         )
 
     async def _scoped_acquire(self, key, collect, deadline):

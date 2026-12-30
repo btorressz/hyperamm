@@ -94,7 +94,8 @@ async def test_cursors_bind_scope_and_generation_without_refetch(service, clock)
         {"cursor": cursor, "expected_generation_id": inventory.generation.generation_id},
     ):
         invalid = await discovery.market_page(network=NETWORK, page_size=1, **kwargs)
-        assert invalid.error == "INVALID_CURSOR" and invalid.generation is None
+        assert invalid.status == "RESTART_REQUIRED" and invalid.error == "INVALID_CURSOR"
+        assert invalid.generation is None
     assert (await discovery.market_page(network="TESTNET", page_size=1, cursor=cursor)).error == "NETWORK_MISMATCH"
     assert (await discovery.market_page(network=NETWORK, page_size=2, cursor=cursor)).error == "INVALID_CURSOR"
     next_page = await discovery.market_page(
@@ -118,6 +119,19 @@ async def test_cursors_bind_scope_and_generation_without_refetch(service, clock)
     renewed = await discovery.market_page(network=NETWORK, page_size=1)
     assert renewed.generation.generation_id != first.generation.generation_id
     assert renewed.records[0].metadata.identity == first.records[0].metadata.identity
+
+
+async def test_cursor_from_previous_process_requires_restart_without_sending(service):
+    discovery, _ = service
+    first = await discovery.market_page(network=NETWORK, page_size=1)
+    provider = Provider()
+    replacement = MarketUniverseDiscovery(enabled=True, network=NETWORK, client=provider)
+    try:
+        expired = await replacement.market_page(network=NETWORK, page_size=1, cursor=first.next_cursor)
+        assert expired.status == "RESTART_REQUIRED" and expired.error == "INVALID_CURSOR"
+        assert not provider.calls
+    finally:
+        await replacement.close()
 
 
 async def test_namespace_failure_and_incomplete_inventory_are_isolated(service):
