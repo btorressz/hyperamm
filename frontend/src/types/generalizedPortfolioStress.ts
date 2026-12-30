@@ -53,7 +53,7 @@ export type PortfolioStressArm = {
   execution: GeneralizedPortfolioExecutionResult['execution'] & {
     authorization_witness_version: 'phase212-authorization-witness-v1';
     supervisor_recommendations: {
-      state: string; health: string; confidence: string; reasons: string[]; implementation_version: string;
+      agent: string; state: string; health: string; confidence: string; reasons: string[]; implementation_version: string;
       spread_multiplier: string; bid_size_multiplier: string; ask_size_multiplier: string;
     }[];
   };
