@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Literal
 
 from app.accounting.config import bounded_exact_decimal
-from app.risk.market_risk_engine import supported_tier_denomination
+from app.risk.market_risk_engine import source_policy_rejection, supported_tier_denomination
 from app.simulation.generalized_market_profiles import PaperAdmission
 from app.simulation.market_profiles import price_quantum
 from app.amm.models import AmmModel
@@ -27,6 +27,9 @@ class CapabilityObservation(Evidence):
     metadata_fingerprint: Fingerprint
     fingerprint: Fingerprint | None = None
     valid_until: UtcDatetime | None = None
+    quality: FieldQuality = "UNAVAILABLE"
+    book_fingerprint: Fingerprint | None = None
+    book_valid_until: UtcDatetime | None = None
     price: FieldQuality = "UNAVAILABLE"
     funding: FieldQuality = "UNAVAILABLE"
 
@@ -72,6 +75,7 @@ class MarketCapability(Evidence):
     decisions: dict[Capability, CapabilityDecision]
     readiness: MarketReadiness
     financial_source: MarketFinancialObservation | None = None
+    financial_valid_until: UtcDatetime | None = None
     limitations: tuple[str, ...] = LIMITATIONS
 
 
@@ -106,15 +110,25 @@ def evaluate_market_capability(
         raise ValueError("market capability observation binding mismatch")
     price = observation.price if observation else "UNAVAILABLE"
     funding = observation.funding if observation else "UNAVAILABLE"
-    observation_deadline = observation.valid_until if observation else None
-    if not current or observation_deadline is not None and evaluated_at >= observation_deadline:
+    observed_quality = observation.quality if observation else "UNAVAILABLE"
+    context_current = bool(current and observation and observed_quality == "CURRENT" and observation.fingerprint
+                           and observation.valid_until and evaluated_at < observation.valid_until)
+    book_current = bool(current and observation and observation.book_fingerprint and observation.book_valid_until
+                        and evaluated_at < observation.book_valid_until)
+    if not context_current:
         price = "STALE" if price == "CURRENT" else price
         funding = "STALE" if funding == "CURRENT" else funding
+        if observed_quality == "CURRENT":
+            observed_quality = "STALE"
 
     metadata_evidence = (record.metadata_fingerprint, generation.source_fingerprint)
-    observation_evidence = metadata_evidence + (
-        (observation.fingerprint,) if observation and observation.fingerprint else ()
-    )
+    observation_evidence, observation_deadlines = metadata_evidence, [deadline]
+    if context_current:
+        observation_evidence += (observation.fingerprint,)
+        observation_deadlines.append(observation.valid_until)
+    if book_current:
+        observation_evidence += (observation.book_fingerprint,)
+        observation_deadlines.append(observation.book_valid_until)
 
     def decision(status, reason, evidence=metadata_evidence, until=deadline):
         return CapabilityDecision(status=status, reason=reason, evidence=evidence,
@@ -158,20 +172,24 @@ def evaluate_market_capability(
         paper = decision("UNAVAILABLE", admission.reason if admission_status != "NOT_EVALUATED" else
                          "AUTHORITATIVE_CATALOG_REQUIRED" if admission_catalog is None else "SCENARIO_REQUIRED")
 
-    supported_observation = price == "CURRENT" or funding == "CURRENT"
+    supported_observation = context_current or book_current
+    financial_until = min(deadline, financial.valid_until(max_age_seconds)) if financial else None
+    margin = record.financial.margin_status
+    if financial and source_policy_rejection(financial, financial.status_at(evaluated_at, max_age_seconds)) is None:
+        margin = "TIERS_QUALIFIED" if supported_tier_denomination(financial) else "UNSUPPORTED"
     observed = decision(
-        "AVAILABLE" if supported_observation else "STALE" if "STALE" in (price, funding) else "UNAVAILABLE",
+        "AVAILABLE" if supported_observation else "STALE" if observed_quality == "STALE" else "UNAVAILABLE",
         "CURRENT_PUBLIC_EVIDENCE" if supported_observation else
-        "OBSERVATION_STALE" if "STALE" in (price, funding) else
-        "PROVIDER_ERROR" if "ERROR" in (price, funding) else
-        "OBSERVATION_INVALID" if "INVALID" in (price, funding) else "NO_CURRENT_PRICE_OR_FUNDING",
-        observation_evidence, min(deadline, observation_deadline) if observation_deadline else None,
+        "OBSERVATION_STALE" if observed_quality == "STALE" else
+        "PROVIDER_ERROR" if observed_quality == "ERROR" else
+        "OBSERVATION_INVALID" if observed_quality == "INVALID" else "NO_CURRENT_PUBLIC_EVIDENCE",
+        observation_evidence, min(observation_deadlines) if supported_observation else None,
     )
     return MarketCapability(
         identity=identity, source_coin=metadata.source_coin, universe_index=metadata.universe_index,
         metadata_fingerprint=record.metadata_fingerprint, generation_id=generation.generation_id,
         source_fingerprint=generation.source_fingerprint, metadata_observed_at=metadata.observed_at,
-        evaluated_at=evaluated_at, valid_until=deadline, financial_source=financial,
+        evaluated_at=evaluated_at, valid_until=deadline, financial_source=financial, financial_valid_until=financial_until,
         decisions={
             "DISCOVERED": decision("AVAILABLE" if qualified else "STALE" if not current else "UNAVAILABLE",
                                    "QUALIFIED_RECORD" if qualified else "GENERATION_EXPIRED" if not current else discovery.reason),
@@ -188,10 +206,10 @@ def evaluate_market_capability(
             reference_units="DOCUMENTED_CORE_UNITS" if financial and financial.documented_units else "PROVIDER_DENOMINATION_ONLY",
             collateral="RESOLVED" if financial and financial.collateral else record.financial.collateral_status,
             collateral_token_index=record.financial.collateral_token_index,
-            margin="TIERS_QUALIFIED" if financial and supported_tier_denomination(financial) else record.financial.margin_status,
+            margin=margin,
             curves={curve: "FEASIBLE" if eligible and curve == admitted_curve else
                     "SCENARIO_REQUIRED" if candidate else "BLOCKED" for curve in AmmModel},
-            scenario="FEASIBLE" if eligible else "REQUIRED" if candidate else "BLOCKED",
+            scenario="FEASIBLE" if eligible else "REQUIRED" if candidate and admission_status != "REJECTED" else "BLOCKED",
             paper_admission=admission_status, operating_mode=operating_mode,
         ),
     )
