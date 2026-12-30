@@ -44,7 +44,8 @@ export function PortfolioResearch({ firewall }: { firewall?: string }) {
       <StatusBanner>
         HYPOTHETICAL · PAPER ONLY · Non-custodial research without operational
         trading authority. Drafts never change active strategy, orders, balances
-        or risk controls. Portfolio research uses the supported native BTC, ETH and SOL markets.
+        or risk controls. Portfolio runs support native BTC, ETH and SOL.
+        Generalized Core and HIP-3 portfolios are available for configuration preview through the local API.
       </StatusBanner>
       <ResearchHistory />
       {institutional && <Panel title="Institutional overview" className="modeOverview">
