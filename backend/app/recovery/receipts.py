@@ -9,6 +9,7 @@ from pydantic import TypeAdapter
 from app.diagnostics import credential_field
 from app.portfolio_research.aggregation import bounded_json
 from app.portfolio_research.execution import GeneralizedPortfolioExecutionResult, GeneralizedPortfolioRunRequest
+from app.portfolio_research.generalized_execution_models import AUTHORIZATION_WITNESS_VERSION
 from app.portfolio_research.models import (
     PortfolioAnalysisRequest, PortfolioAnalysisResult, PortfolioExecutedResult,
     PortfolioResearchRunRequest, PortfolioStressRequest, PortfolioStressResult,
@@ -79,6 +80,8 @@ def capture(operation, inputs):
                 "agent_grid", "training_scenarios", "validation_scenarios", "max_candidates", "top_n",
                 "objective"}
     data = TypeAdapter(object).dump_python({k: v for k, v in inputs.items() if k in keys}, mode="json")
+    if operation == "run_generalized_portfolio":
+        data["authorization_witness_version"] = AUTHORIZATION_WITNESS_VERSION
     if operation == "optimize":
         StrategyOptimizer.enumerate_grid(data["strategy_grid"], data["agent_grid"], data["max_candidates"])
         for grid in (data["strategy_grid"], data["agent_grid"]):
@@ -227,11 +230,15 @@ def check_segments(value, data):
 
 def identities(op, data, body):
     if op == "run_generalized_portfolio":
-        require(set(data) == {"request"})
+        require(set(data) == {"request"} or (
+            set(data) == {"request", "authorization_witness_version"}
+            and data["authorization_witness_version"] == AUTHORIZATION_WITNESS_VERSION
+        ))
         request = parse(GeneralizedPortfolioRunRequest, data["request"])
         value = parse(GeneralizedPortfolioExecutionResult, body)
         request.verify_preview(value.preview)
-        require(request.execution_assumptions == value.execution_assumptions)
+        require(request.execution_assumptions == value.execution_assumptions
+                and data.get("authorization_witness_version") == value.execution.authorization_witness_version)
         value.bounded_json()
         return value.result_fingerprint, value.preview.binding.preview_fingerprint, None
     if op == "run_generalized_paper":

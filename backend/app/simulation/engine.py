@@ -30,6 +30,7 @@ from app.strategy.models import ExecutionMode,StrategyConfig
 from app.strategy.quote_engine import QuoteEngine
 
 from app.agents.model_artifact import LogisticModelArtifact
+from app.agents.models import AgentSupervisorDecision
 from app.research.ml.shadow_evaluation import ShadowEvaluationAccumulator
 
 from .config import SimulationConfig
@@ -118,6 +119,8 @@ class SimulationFrameCompletion:
     authorization: FinalQuoteAuthorization
     risk_decision: RiskDecision
     risk_reason: str | None
+    risk_candidates: tuple[QuoteLevel, ...]
+    agent_decision: AgentSupervisorDecision
 
     @property
     def authorization_fingerprint(self) -> str:
@@ -593,6 +596,8 @@ class SimulationEngine:
                     authorization=authorization.model_copy(update={"created_at": frame.timestamp}),
                     risk_decision=risk_decision,
                     risk_reason=restriction,
+                    risk_candidates=tuple(agent_quotes),
+                    agent_decision=agent_decision,
                 )
 
         final_metrics=metrics.finalize(

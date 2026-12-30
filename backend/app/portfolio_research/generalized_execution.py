@@ -13,10 +13,12 @@ from app.simulation.generalized_market_profiles import DECIMAL_CONTEXT
 from app.simulation.models import SimulationResult, stable_fingerprint
 
 from .capital import PORTFOLIO_CAPITAL_CONTEXT, ZERO
+from .generalized_agent_authority import PortfolioAgentAuthority
+from .generalized_authorization import quote_metadata_columns
 from .generalized_execution_models import (
-    MAX_ACTIVE_ORDERS_PER_LEG, MAX_LEDGER_ENTRIES_PER_LEG, MAX_RETAINED_FILLS_PER_LEG,
+    AUTHORIZATION_WITNESS_VERSION, MAX_ACTIVE_ORDERS_PER_LEG, MAX_LEDGER_ENTRIES_PER_LEG, MAX_RETAINED_FILLS_PER_LEG,
     MAX_RETAINED_ORDERS_PER_LEG, PortfolioExecutionEvidence, PortfolioFrameAccounting, PortfolioLegCapital,
-    PortfolioLegExecution, PortfolioLegFrame, PortfolioPartitionRuntime, PortfolioQuoteDecision,
+    PortfolioLegExecution, PortfolioLegFrame, PortfolioPartitionRuntime, PortfolioQuoteDecision, PortfolioAuthorizationWitness,
     validate_execution_workload,
 )
 from .generalized_preview import PortfolioPreviewRejected
@@ -289,6 +291,7 @@ async def execute_generalized_portfolio(
 ):
     """Advance all resting books first, then authorize markets in canonical order."""
     config = preview.config
+    supervisor_recommendations = {}
     validate_execution_workload(config)
     execution_assumptions = execution_assumptions or PaperExecutionAssumptions()
     shared_clock = SimulationClock(config.clock.start_at)
@@ -353,6 +356,11 @@ async def execute_generalized_portfolio(
                         quote_authorization=result.authorization, risk_position_base=result.risk_decision.exposure.current_position,
                         risk_equity_quote=result.risk_decision.pnl_drawdown.current_equity,
                         ending=capital[index],
+                        authorization_witness=PortfolioAuthorizationWitness(
+                            authorized_metadata=quote_metadata_columns(result.quotes),
+                            risk_candidates=tuple(map(quote_economics, result.risk_candidates)),
+                            agent_material=PortfolioAgentAuthority.from_decision(result.agent_decision, supervisor_recommendations),
+                        ),
                     ))
                 frames.append(PortfolioFrameAccounting(sequence=sequence, timestamp=timestamp, legs=tuple(observed),
                                                        partitions=partition_capital(preview, capital)))
@@ -371,4 +379,8 @@ async def execute_generalized_portfolio(
                     ending=frames[-1].legs[index].ending, simulation=result, research_risk=evidence,
                     result_fingerprint=leg_fingerprint(captured.paper_binding, result, evidence),
                 ))
-    return PortfolioExecutionEvidence(legs=tuple(legs), frames=tuple(frames), **financial_summary(preview, legs, frames[-1]))
+    return PortfolioExecutionEvidence(
+        legs=tuple(legs), frames=tuple(frames), authorization_witness_version=AUTHORIZATION_WITNESS_VERSION,
+        supervisor_recommendations=tuple(row for _, row in supervisor_recommendations.values()),
+        **financial_summary(preview, legs, frames[-1]),
+    )

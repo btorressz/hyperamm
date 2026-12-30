@@ -1,7 +1,7 @@
 """Versioned financial and decision evidence for coordinated PAPER portfolios."""
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StrictInt, StrictStr, model_serializer
 
 from app.amm.models import AmmModel
 from app.execution.research import PaperExecutionAssumptions
@@ -16,6 +16,7 @@ from app.simulation.models import SimulationResult
 
 from .capital import CapitalId, PortfolioPartitionAllocation
 from .generalized import GeneralizedPortfolioDraft, MAX_GENERALIZED_LEGS
+from .generalized_agent_authority import PortfolioAgentAuthority, PortfolioAgentRecommendation
 from .generalized_preview import GeneralizedPortfolioPreview, PortfolioPreviewRejected
 from .valuation import PortfolioNotionalExposure, PortfolioValueAggregation, ReportDecimal
 
@@ -24,6 +25,7 @@ MAX_RETAINED_ORDERS_PER_LEG = 1000
 MAX_RETAINED_FILLS_PER_LEG = 1000
 MAX_LEDGER_ENTRIES_PER_LEG = 500
 COORDINATION_POLICY_VERSION = "phase212-canonical-priority-v1"
+AUTHORIZATION_WITNESS_VERSION = "phase212-authorization-witness-v1"
 
 LegStatus = Literal["COMPLETED", "COMPLETED_WITH_RESTRICTIONS", "NO_EXECUTABLE_QUOTES"]
 ConstraintReason = Literal[
@@ -35,6 +37,10 @@ QuoteEconomics = tuple[
     Literal["ASK", "BID"], Annotated[int, Field(ge=0, lt=50)],
     Annotated[ReportDecimal, Field(gt=0)], Annotated[ReportDecimal, Field(gt=0)],
 ]
+QuoteWitnessValue = Annotated[StrictStr, Field(max_length=128)] | Annotated[StrictInt, Field(ge=0, le=MAX_FRAMES)] | None
+QuoteWitnessColumn = QuoteWitnessValue | Annotated[
+    tuple[QuoteWitnessValue, ...], Field(min_length=2, max_length=MAX_ACTIVE_ORDERS_PER_LEG),
+] | Annotated[StrictInt, Field(ge=-32, lt=0)]
 
 
 def validate_execution_workload(config: GeneralizedPortfolioDraft) -> None:
@@ -90,6 +96,12 @@ class PortfolioQuoteDecision(Evidence):
     reason: ConstraintReason | None
 
 
+class PortfolioAuthorizationWitness(Evidence):
+    authorized_metadata: tuple[QuoteWitnessColumn, ...] = Field(max_length=32)
+    risk_candidates: tuple[QuoteEconomics, ...] = Field(max_length=MAX_ACTIVE_ORDERS_PER_LEG)
+    agent_material: PortfolioAgentAuthority
+
+
 class PortfolioLegFrame(Evidence):
     market_key: str = Field(min_length=1, max_length=160)
     opening_order_ids: tuple[str, ...] = Field(max_length=MAX_ACTIVE_ORDERS_PER_LEG)
@@ -103,6 +115,14 @@ class PortfolioLegFrame(Evidence):
     risk_position_base: ReportDecimal
     risk_equity_quote: ReportDecimal
     ending: PortfolioLegCapital
+    authorization_witness: PortfolioAuthorizationWitness | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_serialization(self, serialize):
+        payload = serialize(self)
+        if self.authorization_witness is None:
+            payload.pop("authorization_witness", None)
+        return payload
 
 
 class PortfolioFrameAccounting(Evidence):
@@ -135,6 +155,19 @@ class PortfolioExecutionEvidence(Evidence):
     fees: PortfolioValueAggregation
     funding: PortfolioValueAggregation
     exposure: PortfolioNotionalExposure
+    authorization_witness_version: Literal["phase212-authorization-witness-v1"] | None = None
+    supervisor_recommendations: tuple[PortfolioAgentRecommendation, ...] | None = Field(
+        default=None, min_length=5, max_length=MAX_FRAMES * MAX_GENERALIZED_LEGS * 5,
+    )
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_serialization(self, serialize):
+        payload = serialize(self)
+        if self.authorization_witness_version is None:
+            payload.pop("authorization_witness_version", None)
+        if self.supervisor_recommendations is None:
+            payload.pop("supervisor_recommendations", None)
+        return payload
 
     def verify(self, preview: GeneralizedPortfolioPreview, execution_assumptions: PaperExecutionAssumptions | None = None):
         from .generalized_execution_verification import verify_execution

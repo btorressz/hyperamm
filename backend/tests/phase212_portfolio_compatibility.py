@@ -1,7 +1,10 @@
 """Capture coordinated portfolio research with fixed source and modeled clocks."""
+import argparse
 import asyncio
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,6 +12,7 @@ from tempfile import TemporaryDirectory
 from pytest import MonkeyPatch
 
 from app.api.portfolio_research import router
+from app.portfolio_research.generalized_execution_models import AUTHORIZATION_WITNESS_VERSION
 from app.recovery.journal import ResearchJournal
 from phase207_scoped_compatibility import canonical, compatibility_fixture
 from phase2101_portfolio_compatibility import prepared_draft
@@ -117,5 +121,27 @@ async def run_capture():
         return output
 
 
+def verify_frozen_financial_capture(frozen, candidate):
+    """Require identical prior fields except identities that bind the new witness bytes."""
+    original, checked = deepcopy(frozen), deepcopy(candidate)
+    execution = checked["execution"]["execution"]
+    assert execution.pop("authorization_witness_version") == AUTHORIZATION_WITNESS_VERSION
+    assert execution.pop("supervisor_recommendations")
+    for frame in execution["frames"]:
+        for leg in frame["legs"]:
+            assert leg.pop("authorization_witness")
+    for capture in (original, checked):
+        capture["execution"].pop("result_fingerprint")
+        for field in ("request_fingerprint", "result_fingerprint", "canonical_body_sha256", "receipt_id", "receipt_size_bytes"):
+            capture["receipt"].pop(field)
+    assert canonical(original) == canonical(checked), "prior coordinated portfolio fields changed"
+
+
 if __name__ == "__main__":
-    sys.stdout.buffer.write(canonical(asyncio.run(run_capture())) + b"\n")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-frozen", type=Path)
+    args = parser.parse_args()
+    captured = asyncio.run(run_capture())
+    if args.check_frozen is not None:
+        verify_frozen_financial_capture(json.loads(args.check_frozen.read_bytes()), captured)
+    sys.stdout.buffer.write(canonical(captured) + b"\n")

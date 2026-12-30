@@ -23,6 +23,36 @@ from .regime import RegimeAgent
 from .toxic_flow import ToxicFlowAgent
 
 
+AUTHORITY_ROLES = ("regime", "toxic_flow", "execution_quality", "liquidity_quality", "perp_crowding")
+
+
+def authority_adjustments(config, agents):
+    if config.agents_enabled:
+        spread = max(agent.spread_multiplier for agent in agents)
+        bid = min(agent.bid_size_multiplier for agent in agents)
+        ask = min(agent.ask_size_multiplier for agent in agents)
+        levels = [agent.max_levels for agent in agents if agent.max_levels is not None]
+        max_levels = min(levels) if levels else None
+    else:
+        spread = bid = ask = Decimal("1")
+        max_levels = None
+    spread = max(Decimal("1"), min(config.agent_max_spread_multiplier, spread))
+    bid = max(config.agent_min_size_multiplier, min(Decimal("1"), bid))
+    ask = max(config.agent_min_size_multiplier, min(Decimal("1"), ask))
+    return spread, bid, ask, max_levels
+
+
+def authority_material(enabled, recommendations, spread, bid, ask, max_levels):
+    return {
+        "enabled": enabled,
+        **dict(zip(AUTHORITY_ROLES, recommendations, strict=True)),
+        "spread_multiplier": spread,
+        "bid_size_multiplier": bid,
+        "ask_size_multiplier": ask,
+        "max_levels": max_levels,
+    }
+
+
 def _neutral_regime(evidence, reason, *, health=AgentHealth.ERROR):
     return RegimeAgentOutput(
         agent="REGIME",health=health,confidence=Decimal("0"),
@@ -103,31 +133,9 @@ class AgentSupervisor:
         material_agents=(regime,toxic,execution,liquidity,crowding)
 
         enabled=self.config.agents_enabled
-        if enabled:
-            spread=max(x.spread_multiplier for x in material_agents)
-            bid=min(x.bid_size_multiplier for x in material_agents)
-            ask=min(x.ask_size_multiplier for x in material_agents)
-            levels=[x.max_levels for x in material_agents if x.max_levels is not None]
-            max_levels=min(levels) if levels else None
-        else:
-            spread=Decimal("1");bid=Decimal("1");ask=Decimal("1");max_levels=None
-
-        spread=max(Decimal("1"),min(self.config.agent_max_spread_multiplier,spread))
-        bid=max(self.config.agent_min_size_multiplier,min(Decimal("1"),bid))
-        ask=max(self.config.agent_min_size_multiplier,min(Decimal("1"),ask))
+        spread,bid,ask,max_levels=authority_adjustments(self.config,material_agents)
         reasons=[f"{x.agent}: {'; '.join(x.reasons)}" for x in material_agents]
-        decision_material={
-            "enabled":enabled,
-            "regime":recommendation_signature(regime),
-            "toxic_flow":recommendation_signature(toxic),
-            "execution_quality":recommendation_signature(execution),
-            "liquidity_quality":recommendation_signature(liquidity),
-            "perp_crowding":recommendation_signature(crowding),
-            "spread_multiplier":spread,
-            "bid_size_multiplier":bid,
-            "ask_size_multiplier":ask,
-            "max_levels":max_levels,
-        }
+        decision_material=authority_material(enabled,map(recommendation_signature,material_agents),spread,bid,ask,max_levels)
         signature=semantic_fingerprint(decision_material)
         fingerprint=signature
         if signature!=self._signature:
