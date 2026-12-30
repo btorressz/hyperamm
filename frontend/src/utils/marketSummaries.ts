@@ -1,5 +1,6 @@
 import { compareDecimal } from './format';
-import type { MarketUniverseError, MarketUniverseIdentity, MarketUniverseNetwork } from '../types/marketUniverse';
+import type { MarketCapabilityEvidence, MarketUniverseError, MarketUniverseIdentity, MarketUniverseNetwork,
+  ScopedObservationSelection } from '../types/marketUniverse';
 import { checkedMarketUniverseIdentity, marketUniverseKey, marketUniverseTimestamp } from './marketUniverse';
 import { researchFingerprint } from './researchFingerprint';
 
@@ -80,9 +81,9 @@ const readOnly = (value: Record<string, unknown>) =>
   value.read_only === true && value.authority === 'NONE' && value.execution_eligible === false;
 const includes = (values: readonly string[], value: unknown) =>
   typeof value === 'string' && values.includes(value);
-const metricValue = (value: unknown, rule: typeof metrics[keyof typeof metrics]) => {
-  if (typeof value !== 'string' || value.length > 93 || !/^-?\d+(?:\.\d{1,60})?$/.test(value) ||
-      /[^0-9.\-]/.test(value)) return false;
+const metricValue = (value: unknown, rule: typeof metrics[keyof typeof metrics], precision = 60) => {
+  if (typeof value !== 'string' || value.length > precision + 33 || !/^-?\d+(?:\.\d+)?$/.test(value) ||
+      /[^0-9.\-]/.test(value) || (value.split('.')[1]?.length ?? 0) > precision) return false;
   const maximum = rule === 'funding' ? publicHourlyFundingCap : '1' + '0'.repeat(30);
   const absolute = value.replace(/^-/, '');
   const sign = compareDecimal(value, '0');
@@ -138,6 +139,137 @@ export async function checkedMarketSummaries(value: unknown, expected: MarketSum
         await researchFingerprint({ catalog_fingerprint: value.catalog_fingerprint, ...capture }) !== fingerprint)) malformed();
   }));
   return value as unknown as MarketSummaryResponse;
+}
+
+const scopedVersion = 'phase2023-v1';
+const fieldQualities = [...statuses, 'INVALID'] as const;
+const decisionKeys = ['DISCOVERED', 'OBSERVED', 'PAPER_ELIGIBLE', 'OPERATIONAL_ELIGIBLE', 'VENUE_ACCEPTED'] as const;
+const bookMetrics = {
+  best_bid: 'positive', best_ask: 'positive', bid_size: 'positive', ask_size: 'positive', midpoint: 'positive',
+  spread: 'nonnegative', spread_bps: 'nonnegative',
+} as const;
+// The spread ratio combines the 120-significant-digit calculation with the bounded provider price scale.
+const bookMetricPrecision: Record<string, number> = { spread_bps: 210, midpoint: 61 };
+const code = (value: unknown) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
+const limitations = (value: unknown) => Array.isArray(value) && value.length <= 12 && value.every(code);
+
+type ScopedContext = MarketSummary & { field_quality: Record<keyof typeof metrics, typeof fieldQualities[number]> };
+type ScopedBook = ReadOnly & Record<keyof typeof bookMetrics, string | null> & {
+  status: typeof fieldQualities[number];
+  field_status: Record<keyof typeof bookMetrics, typeof fieldQualities[number]>;
+  reason: string;
+  source: string;
+  observed_at: string | null;
+  provider_event_at: string | null;
+  valid_until: string | null;
+  observation_fingerprint: string | null;
+  limitations: string[];
+};
+export interface ScopedObservationResponse extends ReadOnly {
+  schema_version: typeof scopedVersion;
+  network: MarketUniverseNetwork;
+  evaluated_at: string;
+  results: [{ capability: MarketCapabilityEvidence; context: ScopedContext | null; book: ScopedBook | null }];
+}
+
+export async function checkedScopedObservations(value: unknown, selection: ScopedObservationSelection): Promise<ScopedObservationResponse> {
+  const { generation, metadata, metadataFingerprint } = selection;
+  const generationBinding = {
+    version: scopedVersion, generation_id: generation.generation_id, source_fingerprint: generation.source_fingerprint,
+  };
+  const network = metadata.identity.network;
+  const identityKey = marketUniverseKey(metadata.identity);
+  if (!object(value) || !readOnly(value) || value.schema_version !== scopedVersion || value.network !== network ||
+      !Array.isArray(value.results) || value.results.length !== 1 || !object(value.results[0])) malformed();
+  const evaluated = marketUniverseTimestamp(value.evaluated_at);
+  const deadline = marketUniverseTimestamp(generation.expires_at);
+  if (evaluated < marketUniverseTimestamp(generation.created_at) || evaluated >= deadline) malformed();
+
+  const { capability, context, book } = value.results[0];
+  const bound = (row: Record<string, unknown>) =>
+    marketUniverseKey(checkedMarketUniverseIdentity(row.identity, network)) === identityKey &&
+    row.universe_index === metadata.universe_index && row.metadata_fingerprint === metadataFingerprint;
+  if (!object(capability) || capability.schema_version !== scopedVersion || !bound(capability) ||
+      capability.source_coin !== metadata.source_coin || capability.generation_id !== generation.generation_id ||
+      !digest(capability.source_fingerprint) || capability.source_fingerprint !== generation.source_fingerprint ||
+      capability.metadata_observed_at !== metadata.observed_at || capability.evaluated_at !== value.evaluated_at ||
+      marketUniverseTimestamp(capability.valid_until) !== deadline || !object(capability.decisions) ||
+      (capability.financial_valid_until !== null && marketUniverseTimestamp(capability.financial_valid_until) > deadline) ||
+      !object(capability.readiness) || !limitations(capability.limitations)) malformed();
+  for (const key of decisionKeys) {
+    const decision = capability.decisions[key];
+    if (!object(decision) || !includes(['AVAILABLE', 'UNAVAILABLE', 'STALE', 'RESTRICTED', 'ELIGIBLE'], decision.status) ||
+        !code(decision.reason) || decision.evaluated_at !== value.evaluated_at ||
+        (decision.valid_until !== null && marketUniverseTimestamp(decision.valid_until) > deadline) ||
+        ((key === 'OPERATIONAL_ELIGIBLE' || key === 'VENUE_ACCEPTED') && decision.status !== 'RESTRICTED')) malformed();
+  }
+  const readiness = capability.readiness;
+  if (!['metadata', 'listing', 'trading_state', 'price', 'funding', 'precision', 'reference_units', 'collateral',
+      'margin', 'scenario', 'paper_admission'].every(key => code(readiness[key])) ||
+      !code(readiness.operating_mode) ||
+      readiness.execution_authorization !== 'RESTRICTED' ||
+      (readiness.collateral_token_index !== null && (!Number.isSafeInteger(readiness.collateral_token_index) ||
+        (readiness.collateral_token_index as number) < 0)) || !object(readiness.curves) ||
+      !includes(['SCENARIO_REQUIRED', 'BLOCKED', 'FEASIBLE'], readiness.curves.CONSTANT_PRODUCT) ||
+      !includes(['SCENARIO_REQUIRED', 'BLOCKED', 'FEASIBLE'], readiness.curves.CONCENTRATED)) malformed();
+
+  const checkClock = (row: Record<string, unknown>, hasCurrentFields: boolean) => {
+    if (row.observed_at === null) {
+      if (row.valid_until !== null || hasCurrentFields) malformed();
+      return;
+    }
+    const observed = marketUniverseTimestamp(row.observed_at);
+    if (row.valid_until === null && !hasCurrentFields) return;
+    const expiry = marketUniverseTimestamp(row.valid_until);
+    if (expiry > deadline || expiry - observed > BigInt(marketSummaryLifetimeMs) * 1000n ||
+        (hasCurrentFields && (observed > evaluated || expiry <= evaluated))) malformed();
+  };
+  if (context !== null) {
+    if (!object(context) || !readOnly(context) || !bound(context) || !includes(fieldQualities, context.status) ||
+        !object(context.field_quality) || context.source !== source || context.observation_clock !== 'LOCAL_RECEIPT' ||
+        context.price_unit !== 'PROVIDER_QUOTE_PER_BASE' || context.notional_unit !== 'PROVIDER_NOTIONAL_QUOTE' ||
+        context.open_interest_unit !== 'BASE' || context.funding_unit !== 'RATE_PER_INTERVAL' ||
+        context.funding_interval_seconds !== 3600 || context.provider_event_at !== null) malformed();
+    for (const [key, rule] of Object.entries(metrics)) {
+      const quality = context.field_quality[key];
+      if (!includes(fieldQualities, quality) || (quality === 'CURRENT' && context.status !== 'CURRENT') ||
+          (quality === 'CURRENT' ? !metricValue(context[key], rule) : context[key] !== null)) malformed();
+    }
+    if (context.status === 'CURRENT' && (!digest(context.observation_fingerprint) || !metadata.listed)) malformed();
+    if (context.field_quality.funding_interval_seconds !== context.field_quality.funding_rate) malformed();
+    checkClock(context, context.status === 'CURRENT');
+    const { observation_fingerprint: fingerprint, ...capture } = context;
+    if (fingerprint !== null && (!digest(fingerprint) ||
+        await researchFingerprint({ ...capture, ...generationBinding }) !== fingerprint)) malformed();
+  }
+  if (book !== null) {
+    if (!object(book) || !readOnly(book) || !includes(fieldQualities, book.status) || !code(book.reason) ||
+        book.source !== 'HYPERLIQUID_INFO_L2_BOOK' || book.price_unit !== 'PROVIDER_QUOTE_PER_BASE' || book.size_unit !== 'BASE' ||
+        !object(book.field_status) || !Array.isArray(book.limitations) || book.limitations.length > 8 ||
+        !book.limitations.every(item => typeof item === 'string' && item.length <= 160)) malformed();
+    for (const [key, rule] of Object.entries(bookMetrics)) {
+      const quality = book.field_status[key];
+      if (!includes(fieldQualities, quality) || (quality === 'CURRENT' ?
+          !metricValue(book[key], rule, bookMetricPrecision[key]) : book[key] !== null)) malformed();
+    }
+    const currentFields = Object.keys(bookMetrics).filter(key => book[key] !== null).length;
+    if ((book.status === 'CURRENT') !== (currentFields === Object.keys(bookMetrics).length) ||
+        (currentFields > 0 && (!digest(book.observation_fingerprint) || book.provider_event_at === null || !metadata.listed))) malformed();
+    if (book.provider_event_at !== null) {
+      const event = marketUniverseTimestamp(book.provider_event_at);
+      if (event > marketUniverseTimestamp(book.observed_at) ||
+          marketUniverseTimestamp(book.valid_until) - event > 10_000_000n) malformed();
+    }
+    checkClock(book, currentFields > 0);
+    const { observation_fingerprint: fingerprint, ...capture } = book;
+    if (fingerprint !== null) {
+      const sourceFingerprint = await researchFingerprint({ ...capture, identity: metadata.identity });
+      if (!digest(fingerprint) || await researchFingerprint({
+        ...generationBinding, metadata_fingerprint: metadataFingerprint, book: sourceFingerprint,
+      }) !== fingerprint) malformed();
+    }
+  }
+  return value as unknown as ScopedObservationResponse;
 }
 
 export function observedNumber(value: string | null | undefined, unit?: '%' | 'compact'): string {

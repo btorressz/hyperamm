@@ -24,6 +24,7 @@ from urllib3.exceptions import HTTPError, TimeoutError as HTTPTimeout
 
 from app.market_data.live_observations import classify
 from .provider_budget import ProviderWaiters
+from .public_perp_financials import context_binding
 from app.market_data.market_risk_metadata import (
     MarketFinancialObservation, normalize_financial_metadata, normalize_spot_tokens,
 )
@@ -43,6 +44,7 @@ from app.market_data.market_universe_contracts import (
 from app.market_data.market_universe_scopes import (
     DEFAULT_PAGE_SIZE, MAX_INVENTORY_NAMESPACES, MAX_PAGE_SIZE, SCOPED_SCHEMA_VERSION,
     Cursor, DiscoveryGeneration, InventoryIssues, NamespaceInventoryPage, NamespaceInventoryRecord,
+    ScopedFailure,
     ScopedFinancialMetadata, ScopedMarketLookup, ScopedMarketPage, ScopedMarketRecord,
     decode_cursor, encode_cursor,
 )
@@ -112,7 +114,7 @@ class MarketUniverseResponse(MarketUniverseEvidence):
 
 
 class DiscoveryFailure(Exception):
-    def __init__(self, code: FailureCode):
+    def __init__(self, code: ScopedFailure | Literal["METADATA_CHANGED"]):
         super().__init__(code)
         self.code = code
 
@@ -152,7 +154,7 @@ def _validate_json_depth(value, depth=1):
 class OfficialMetadataClient:
     """Use SDK Info methods with a size-limited, public-only HTTP transport."""
 
-    _operations = frozenset({"perpDexs", "meta", "spotMeta", "metaAndAssetCtxs"})
+    _operations = frozenset({"perpDexs", "meta", "spotMeta", "metaAndAssetCtxs", "l2Book"})
 
     def __init__(self, network: Network, *, endpoint: str | None = None, budget=None, owner="discovery", cancel=None):
         from hyperliquid.utils.constants import MAINNET_API_URL, TESTNET_API_URL
@@ -163,7 +165,7 @@ class OfficialMetadataClient:
         self.endpoint = official
         self.budget, self.owner, self.cancel = budget, owner, cancel
 
-    def __call__(self, method: Literal["perpDexs", "meta", "spotMeta", "metaAndAssetCtxs"], dex: str, deadline: float):
+    def __call__(self, method: Literal["perpDexs", "meta", "spotMeta", "metaAndAssetCtxs", "l2Book"], dex: str, deadline: float):
         return self._public_request(deadline, lambda info: self._metadata(info, method, dex))
 
     @staticmethod
@@ -175,6 +177,8 @@ class OfficialMetadataClient:
         if method == "metaAndAssetCtxs":
             # SDK 0.24 omits dex on this method. Scope the public payload explicitly.
             return info.post("/info", {"type": method, "dex": dex})
+        if method == "l2Book":
+            return info.post("/info", {"type": method, "coin": dex})
         if method == "spotMeta" and dex == "":
             return info.spot_meta()
         raise DiscoveryFailure("UNSUPPORTED_METADATA")
@@ -445,6 +449,7 @@ class NamespaceGeneration:
     entries: Mapping[str, ScopedMarketRecord]
     expires: float
     error: FailureCode | None = None
+    retired: Event = field(default_factory=Event, compare=False, repr=False)
 
     @cached_property
     def records(self):
@@ -721,7 +726,8 @@ class MarketUniverseDiscovery:
         return None if self.enabled else "DISABLED"
 
     def _active(self, snapshot):
-        if snapshot is None or monotonic() >= snapshot.expires:
+        if (snapshot is None or monotonic() >= snapshot.expires
+                or isinstance(snapshot, NamespaceGeneration) and snapshot.retired.is_set()):
             return False
         evidence = snapshot.generation
         return evidence is None or evidence.created_at <= self._clock() < evidence.expires_at
@@ -1096,6 +1102,96 @@ class MarketUniverseDiscovery:
                     "AVAILABLE" if snapshot.generation.inventory_complete else "PARTIAL"),
             error=snapshot.error or ("MARKET_NOT_FOUND" if record is None else None),
         )
+
+    def scoped_namespace_evidence(
+        self, network: Network, dex: str, generation_id: str, record: ScopedMarketRecord | None = None,
+    ) -> NamespaceGeneration:
+        """Read retained evidence only. No catalog, inventory or metadata acquisition."""
+        error = self._scope_error(network)
+        if error is not None:
+            raise DiscoveryFailure(error)
+        scope = self._expected_namespace(dex, None, generation_id)
+        if isinstance(scope, str):
+            raise DiscoveryFailure(scope)
+        if scope.error is not None:
+            raise DiscoveryFailure(scope.error)
+
+        inventory = self._inventory
+        evidence = scope.generation
+        if self._active(inventory) and inventory.generation is not None:
+            entry = inventory.entries.get(dex)
+            if entry is not None and entry.status == "CONFLICT":
+                scope.retired.set()
+                raise DiscoveryFailure("NAMESPACE_CONFLICT")
+            if inventory.generation.inventory_complete and entry is None:
+                scope.retired.set()
+                raise DiscoveryFailure("GENERATION_EXPIRED")
+        if any(item.generation.dex == dex and item is not scope and self._active(item)
+               and self._scope_receipt(item.generation) >= self._scope_receipt(evidence)
+               and item.generation.created_at >= evidence.created_at
+               for item in self._scoped_generations.values()):
+            scope.retired.set()
+            raise DiscoveryFailure("GENERATION_EXPIRED")
+        legacy = self._snapshot
+        if record is not None and legacy is not None and not legacy.retired.is_set() and monotonic() < self._expires:
+            key = record.metadata.identity.stable_key
+            source = legacy.financial.get(key)
+            if (source is not None and source.metadata.observed_at >= record.metadata.observed_at
+                    and (not self._legacy_market_matches(source, record)
+                         or (key in legacy.paused) != (record.trading_state in {"HALTED", "PAUSED"}))):
+                scope.retired.set()
+                raise DiscoveryFailure("METADATA_CHANGED")
+        return scope
+
+    def retire_scoped_namespace(self, scope: NamespaceGeneration, observed_at: datetime):
+        """Retire a retained binding when a newer context response contradicts its metadata."""
+        evidence = scope.generation
+        key = (evidence.inventory_generation_id, evidence.dex)
+        if self._scoped_generations.get(key) is not scope or observed_at < evidence.observed_at:
+            return
+        scope.retired.set()
+        if self._task is not None and not self._task.done() and observed_at >= self._legacy_started_at:
+            self._legacy_lost_scope_evidence = True
+        legacy = self._snapshot
+        if legacy is not None and any(
+            row.identity.dex == evidence.dex and row.observed_at <= observed_at for row in legacy.catalog.records
+        ):
+            legacy.retired.set()
+            self._expires = 0.0
+
+    def retained_catalog(self) -> MarketUniverseResponse | None:
+        """Expose an already qualified legacy view without triggering discovery."""
+        snapshot = self._snapshot
+        if (self._scope_error(self.network) or snapshot is None or snapshot.retired.is_set()
+                or self._refresh_result.availability != "AVAILABLE" or monotonic() >= self._expires):
+            return None
+        return self._view(self._refresh_result, snapshot)
+
+    def scoped_catalog_evidence(self, record: ScopedMarketRecord):
+        """Use legacy financial evidence only when its retained market agrees with scope."""
+        legacy = self._snapshot
+        if legacy is None:
+            return None
+        identity = record.metadata.identity
+        generation = self.paper_generation(legacy.fingerprint, identity)
+        if generation is None or self._clock() >= generation[0] or not generation[1]():
+            return None
+        source = legacy.financial.get(identity.stable_key)
+        if source is None or not self._legacy_market_matches(source, record) or record.trading_state in {"HALTED", "PAUSED"}:
+            return None
+        return (legacy.fingerprint, generation[0], source.metadata_fingerprint), source
+
+    @staticmethod
+    def _legacy_market_matches(source, record):
+        financial = record.financial
+        return (context_binding(source.metadata) == context_binding(record.metadata)
+                and (source.collateral_token_index, source.margin, source.margin_status) ==
+                (financial.collateral_token_index, financial.margin, financial.margin_status)
+                and ("COLLATERAL_INVALID" in source.issues) == (financial.collateral_status == "UNSUPPORTED"))
+
+    @property
+    def metadata_max_age_seconds(self) -> int:
+        return self._cache_seconds
 
     def paper_generation(self, fingerprint: str, identity: MarketInstrumentIdentity | None = None):
         """Capture the current generation's deadline and thread-safe validity check."""

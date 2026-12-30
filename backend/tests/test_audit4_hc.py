@@ -279,7 +279,8 @@ async def test_summary_last_waiter_cancellation_before_send(monkeypatch):
     for _ in range(4):
         budget.request("operational", "meta", 1, lambda _: None)
     clock.now = 55.
-    task = asyncio.create_task(summary._acquire(("MAINNET", "", "catalog"), (), None, False))
+    context = summary._context_fetch("", (), None)
+    task = asyncio.create_task(summary._acquire(("MAINNET", "", "catalog"), False, context))
     try:
         await eventually(lambda: budget.metrics()["waiting"] == 1)
         task.cancel()

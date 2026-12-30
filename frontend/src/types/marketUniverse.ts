@@ -75,6 +75,7 @@ export interface ScopedMarketGeneration {
   dex: string | null;
   created_at: string;
   expires_at: string;
+  source_fingerprint: string | null;
   inventory_complete: boolean;
   namespace_metadata_complete: boolean | null;
   records_complete: boolean;
@@ -117,4 +118,52 @@ export interface DiscoveryPageRequest {
 export interface ScopedMarketPageRequest extends DiscoveryPageRequest {
   dex: string;
   inventoryGenerationId?: string;
+}
+
+export interface ScopedObservationSelection {
+  generation: ScopedMarketGeneration;
+  metadata: MarketUniverseMetadata;
+  metadataFingerprint: string;
+}
+
+export type MarketCapability = 'DISCOVERED' | 'OBSERVED' | 'PAPER_ELIGIBLE' | 'OPERATIONAL_ELIGIBLE' | 'VENUE_ACCEPTED';
+
+export interface MarketCapabilityDecision {
+  status: 'AVAILABLE' | 'UNAVAILABLE' | 'STALE' | 'RESTRICTED' | 'ELIGIBLE';
+  reason: string;
+  evaluated_at: string;
+  valid_until: string | null;
+}
+
+export interface MarketCapabilityEvidence {
+  schema_version: 'phase2023-v1';
+  identity: MarketUniverseIdentity;
+  source_coin: string;
+  universe_index: number;
+  metadata_fingerprint: string;
+  generation_id: string;
+  source_fingerprint: string;
+  metadata_observed_at: string;
+  evaluated_at: string;
+  valid_until: string;
+  financial_valid_until: string | null;
+  decisions: Record<MarketCapability, MarketCapabilityDecision>;
+  readiness: {
+    metadata: string;
+    listing: string;
+    trading_state: string;
+    price: string;
+    funding: string;
+    precision: string;
+    reference_units: string;
+    collateral: string;
+    collateral_token_index: number | null;
+    margin: string;
+    curves: Record<'CONSTANT_PRODUCT' | 'CONCENTRATED', string>;
+    scenario: string;
+    paper_admission: string;
+    operating_mode: string;
+    execution_authorization: string;
+  };
+  limitations: string[];
 }

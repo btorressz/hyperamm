@@ -4,12 +4,13 @@ import { useQuery } from '@tanstack/react-query';
 import { generalizedDiscoveryQuery, useGeneralizedMarketSelection } from '../../stores/researchMarkets';
 import { marketCatalogDeadline, marketResearchAvailability, marketUniverseKey, matchesMarketResearchHandoff } from '../../utils/marketUniverse';
 import { workspaceHref } from '../../utils/navigation';
-import { useMarketSummaries } from '../../hooks/useMarketSummaries';
+import { useMarketSummaries, useScopedMarketObservation } from '../../hooks/useMarketSummaries';
 import { useScopedMarketPages } from '../../hooks/useScopedMarketPages';
 import { observedNumber, type MarketSummary } from '../../utils/marketSummaries';
-import type { MarketUniverseEligibility, MarketUniverseMetadata } from '../../types/marketUniverse';
+import type { MarketUniverseEligibility, MarketUniverseMetadata, ScopedMarketGeneration } from '../../types/marketUniverse';
 import { Badge } from '../Badge';
 import { Panel, StatusBanner } from '../TerminalPrimitives';
+import { ScopedObservedMarketSummary } from './ObservedMarketSummary';
 
 const pageSize = 12;
 const emptyFilters = { search: '', venue: '', listing: '', metadata: '', research: '' };
@@ -65,7 +66,7 @@ export function MarketExplorer() {
   const [filters, setFilters] = useState(emptyFilters);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState('');
-  const [scopedSelection, setScopedSelection] = useState<{ row: ExplorerRow; generationId: string }>();
+  const [scopedSelection, setScopedSelection] = useState<{ row: ExplorerRow; generation: ScopedMarketGeneration }>();
   const [launchError, setLaunchError] = useState(false);
   const [sort, setSort] = useState<Sort>('alphabetical');
   const [, tick] = useState(0);
@@ -114,14 +115,24 @@ export function MarketExplorer() {
   const visible = researchCatalog ? filtered.slice(current * pageSize, (current + 1) * pageSize) : filtered;
   const scopedSelectedRow = scopedSelection && records.find(row => row.key === scopedSelection.row.key);
   const scopedSelectionChanged = !!scopedSelection &&
-    ((!!scoped.marketGenerationId && scoped.marketGenerationId !== scopedSelection.generationId) ||
+    ((!!scoped.marketGenerationId && scoped.marketGenerationId !== scopedSelection.generation.generation_id) ||
       (!!scopedSelectedRow && scopedSelectedRow.fingerprint !== scopedSelection.row.fingerprint));
   useEffect(() => {
     if (scopedSelectionChanged) setScopedSelection(undefined);
   }, [scopedSelectionChanged]);
+  const scopedDetail = !researchCatalog && !scoped.restartRequired && !scopedSelectionChanged &&
+    scopedSelection?.generation.generation_id === scoped.marketGenerationId ? scopedSelection : undefined;
+  const scopedObservation = useScopedMarketObservation(scopedDetail ? {
+    generation: scopedDetail.generation, metadata: scopedDetail.row.record, metadataFingerprint: scopedDetail.row.fingerprint,
+  } : null, scoped.attempt);
+  const restartRequired = scoped.restartRequired || scopedObservation.restartRequired;
+  const retireGeneration = scoped.retireGeneration;
+  const retiredGeneration = scopedObservation.restartRequired ? scopedDetail?.generation.generation_id : undefined;
+  useEffect(() => {
+    if (retiredGeneration) retireGeneration(retiredGeneration);
+  }, [retireGeneration, retiredGeneration]);
   const detail = researchCatalog ? records.find(row => row.key === selected) :
-    (!scoped.restartRequired && !scopedSelectionChanged &&
-      scopedSelection?.generationId === scoped.marketGenerationId ? scopedSelection?.row : undefined);
+    restartRequired ? undefined : scopedDetail?.row;
   const requested = detail && !visible.some(row => row.key === selected) ? [...visible, detail] : visible;
   const observations = useMarketSummaries(catalog?.catalog_fingerprint ? {
     catalogFingerprint: catalog.catalog_fingerprint,
@@ -157,7 +168,7 @@ export function MarketExplorer() {
     if (researchCatalog) {
       void discovery.refetch();
     } else {
-      if (scoped.restartRequired) setScopedSelection(undefined);
+      setScopedSelection(undefined);
       scoped.restart();
     }
   }
@@ -165,7 +176,7 @@ export function MarketExplorer() {
     if (researchCatalog) {
       setSelected(selected === row.key ? '' : row.key);
     } else if (marketPage?.generation) {
-      setScopedSelection(detail?.key === row.key ? undefined : { row, generationId: marketPage.generation.generation_id });
+      setScopedSelection(detail?.key === row.key ? undefined : { row, generation: marketPage.generation });
     }
   }
   function openResearch(row: ExplorerRow) {
@@ -205,6 +216,8 @@ export function MarketExplorer() {
         </button>
         {researchCatalog && <button type="button" className="primary" disabled={!fresh || !requested.length || observations.isFetching}
           onClick={observations.refresh}>Refresh observations</button>}
+        {!researchCatalog && detail && <button type="button" disabled={scopedObservation.isFetching}
+          onClick={scopedObservation.refresh}>Refresh public observations</button>}
       </div>
     </div>
     <Panel title="Discovered markets" meta={researchCatalog ? catalog?.network : scopeNetwork}>
@@ -256,10 +269,10 @@ export function MarketExplorer() {
         <p role="status" aria-live="polite">{marketLoading ? 'Loading scoped discovery…' :
           `${filtered.length.toLocaleString()} of ${records.length.toLocaleString()} markets on this page · ${marketCount == null
             ? `Market total for ${namespace} unknown` : `${marketCount.toLocaleString()} total in ${namespace}`}`}</p>}
-      {!researchCatalog && scoped.restartRequired && <StatusBanner tone="bad">
+      {!researchCatalog && restartRequired && <StatusBanner tone="bad">
         Discovery generation expired or is unavailable. Restart discovery to continue.
       </StatusBanner>}
-      {!researchCatalog && !scoped.restartRequired && <>
+      {!researchCatalog && !restartRequired && <>
         {(scoped.namespaces.isError || namespacePage?.status === 'UNAVAILABLE' || inventoryStatus === 'UNAVAILABLE') &&
           <StatusBanner>Namespace inventory unavailable. The total number of namespaces is unknown.</StatusBanner>}
         {(namespacePage?.status === 'PARTIAL' || inventoryStatus === 'PARTIAL') &&
@@ -287,7 +300,7 @@ export function MarketExplorer() {
           <div><dt>Observed metadata</dt><dd><time dateTime={detail.record.observed_at}>{detail.record.observed_at}</time></dd></div>
           <div><dt>Metadata source</dt><dd>{metadataSources[detail.record.metadata_source] ?? 'Unavailable'}</dd></div>
           {researchCatalog ? <div><dt>Catalog fingerprint</dt><dd><code>{catalog?.catalog_fingerprint}</code></dd></div> :
-            <div><dt>Discovery generation</dt><dd><code>{scopedSelection?.generationId}</code></dd></div>}
+            <div><dt>Discovery generation</dt><dd><code>{scopedSelection?.generation.generation_id}</code></dd></div>}
           <div><dt>Size precision</dt><dd>{detail.record.sz_decimals} decimals</dd></div>
           <div><dt>Metadata status</dt><dd>{fresh ? detail.record.metadata_status : 'STALE'}</dd></div>
           <div><dt>Metadata fingerprint</dt><dd><code>{detail.fingerprint}</code></dd></div>
@@ -307,6 +320,7 @@ export function MarketExplorer() {
           <div><dt>Discovery decision</dt><dd>{detail.decision?.reason.replaceAll('_', ' ').toLowerCase()}</dd></div>
           </>}
         </dl>
+        {!researchCatalog && <ScopedObservedMarketSummary observation={scopedObservation} />}
       </section>}
       {filtered.length === 0 && !refreshing &&
         (researchCatalog ? !discovery.isError : marketPage != null && !unavailable && !scoped.restartRequired) && <p>
@@ -338,7 +352,7 @@ export function MarketExplorer() {
             </p></>}
             <p className="explorerContext">{metadataSources[record.metadata_source] ?? 'Metadata unavailable'} · {
               fresh && record.metadata_status === 'EXCHANGE_VERIFIED' ? 'Current' : 'Stale'}<br />
-              {researchCatalog ? availabilityLabels[research] : 'Metadata only'}</p>
+              {researchCatalog ? availabilityLabels[research] : 'Scoped discovery'}</p>
             <div className="explorerCardActions">
               <button type="button" aria-label={`Details for ${record.source_coin}`} aria-pressed={detail?.key === key}
                 disabled={!researchCatalog && scoped.restartRequired} onClick={() => selectDetails(row)}>Details</button>

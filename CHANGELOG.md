@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased · Phase 20.0 and 20.1 market discovery
+## Unreleased · Phase 20.2 and 20.3
+
+- Show independent capability decisions, field-level public context quality and indicative selected top-of-book in scoped Market Explorer Details. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md)
+
+## Phase 20.0 and 20.1 · merged PR #116
 
 - Add bounded namespace inventory, lazy metadata qualification and immutable generation-bound discovery pages for Core and HIP-3.
 - Show scoped coverage, unavailable namespaces and restart requirements in Market Explorer. Research continues to require the authoritative catalog and its existing evidence checks. [Architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)

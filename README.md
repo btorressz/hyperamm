@@ -5,9 +5,9 @@
 
 > **Open source · active development · local/single-operator architecture.** This repository is an engineering and research project, **not** a production-ready trading service, investment product, custody system or verified profitable strategy. PAPER/DEMO is the default. Signed TESTNET is blocked after Audit 4.0H-B. No mainnet trading, withdrawal, transfer or bridging path is implemented.
 
-## Current project status — Phase 20.0 and 20.1 discovery
+## Current project status — Phase 20 discovery and observations
 
-Market Explorer browses official Hyperliquid Core and HIP-3 namespaces through bounded server pages. Choose a namespace to load its metadata on demand. The research catalog remains available for qualified single-market PAPER and selected public observations. [Phase 20 architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Phase 20.0 and 20.1 acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
+Market Explorer browses official Hyperliquid Core and HIP-3 namespaces through bounded server pages. Choose a namespace to load its metadata on demand. Select a market to inspect generation-bound capabilities and public context or indicative top-of-book evidence. Existing Generalized PAPER admission continues through the authoritative research catalog. [Capability and observation architecture](docs/PHASE20_CAPABILITY_AND_OBSERVATION_ARCHITECTURE.md) [Phase 20 architecture](docs/PHASE20_MARKET_UNIVERSE_ARCHITECTURE.md) · [Phase 20.0 and 20.1 acceptance](docs/PHASE20_0_1_ACCEPTANCE.md)
 
 The merged Phase 19 implementation preserves completed research receipts, unsigned venue uncertainty and original historical dataset bytes in three independent private stores. The local maintenance CLI produces verified backups and separate read-only review copies. PR #115 records recovery acceptance and the remaining rollout gates. [Phase 19 acceptance](docs/PHASE19_ACCEPTANCE.md) · [Recovery runbook](docs/PHASE19_RECOVERY_RUNBOOK.md)
 

@@ -37,6 +37,7 @@ export function useScopedMarketPages(dex: string | null, pageSize: number) {
   const [attempt, setAttempt] = useState(0);
   const [namespacePath, setNamespacePath] = useState(firstPage);
   const [marketPath, setMarketPath] = useState(firstPage);
+  const [retiredGeneration, setRetiredGeneration] = useState<string>();
   const [, setClock] = useState(0);
   const namespaceLink = namespacePath.at(-1)!;
   const marketLink = marketPath.at(-1)!;
@@ -76,16 +77,18 @@ export function useScopedMarketPages(dex: string | null, pageSize: number) {
       document.removeEventListener('visibilitychange', notify);
     };
   }, [dex, expiry]);
-  const restartRequired = Date.now() >= expiry ||
+  const marketGenerationId = markets.data?.generation?.generation_id ?? marketLink.expectedGenerationId;
+  const restartRequired = Date.now() >= expiry || (!!retiredGeneration && marketGenerationId === retiredGeneration) ||
     namespaces.data?.status === 'RESTART_REQUIRED' || markets.data?.status === 'RESTART_REQUIRED';
   const namespaceNext = restartRequired ? undefined : nextPage(namespaces.data);
   const marketNext = restartRequired ? undefined : nextPage(markets.data);
 
   return {
-    namespaces, markets, restartRequired, inventory,
+    namespaces, markets, restartRequired, inventory, attempt,
     inventoryPage: namespacePath.length,
     marketPage: marketPath.length,
-    marketGenerationId: markets.data?.generation?.generation_id ?? marketLink.expectedGenerationId,
+    marketGenerationId,
+    retireGeneration: setRetiredGeneration,
     canAdvanceInventory: !!namespaceNext,
     canAdvanceMarkets: !!marketNext,
     advanceInventory: () => namespaceNext && setNamespacePath(path => advance(path, namespaceNext)),
@@ -94,6 +97,7 @@ export function useScopedMarketPages(dex: string | null, pageSize: number) {
     previousMarkets: () => setMarketPath(previous),
     resetMarkets: () => setMarketPath(firstPage),
     restart: () => {
+      setRetiredGeneration(undefined);
       setNamespacePath(firstPage);
       setMarketPath(firstPage);
       setAttempt(value => value + 1);
