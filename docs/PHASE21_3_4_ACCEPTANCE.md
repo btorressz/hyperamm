@@ -228,6 +228,8 @@ PYTHONPATH=.:tests OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 
 The first complete run on the final backend behavior recorded 4,781 passes, one failure, nine warnings, zero errors and zero skips in 909.79 s. The failure came from the existing preflight shutdown test's comparison of recyclable thread IDs after the workers joined. That test passed in isolation on frozen main and on the candidate. The correction tracks the same worker objects through shutdown and asserts that each has exited. All admission, cancellation and drain assertions remain in place. The executor shutdown implementation is unchanged. The warnings cover the existing TestClient and Pydantic notices, one scikit-learn deprecation and an intentional malformed serialization fixture.
 
+The second complete backend run included the corrected test and passed **4,782 tests** in **536.90 s** with zero failures, errors or skips. It emitted the same nine warnings. The corrected shutdown assertion also passed independently in 4.18 s. The behavioral compatibility captures and consumer code remained on the verified revision.
+
 ### Frontend regression
 
 The final frontend behavior revision `8cb7befd67ea7cfcb2fc184858f2092718263ca4` passed TypeScript and the production build. All 982 unit tests passed in 29.63 s with zero failures, cancellations or skips, and the existing Zustand storage notice. Vite took 11.25 s and emitted 15 dependency directive notices and one chunk-size notice. An initial sandbox run reported five loopback `listen EPERM` failures. The final run used approved loopback access.
