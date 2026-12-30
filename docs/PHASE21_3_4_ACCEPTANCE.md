@@ -100,6 +100,10 @@ The frozen backend run executed all 4,728 tests at `85e6c5a742656e8e60e6e78ee6de
 
 The corrected transport and recovery test checks the existing 422 validation, the 413 request-size limit for both generalized routes and the 403 recovery guard for a valid bound run. It asserts that rejected requests leave providers and research admission idle. The corrected test passed in 4.42 seconds.
 
+The first candidate run at `2ad5ecaf6b0614485d7c5ee79949a56057a8a750` recorded 4,742 passes, two failures, eight warnings, zero errors and zero skips in 1,964.35 seconds. It reproduced the obsolete route assertion and the intermittent seeded advisory failure from the frozen run. The advisory test passed in isolation in 6.46 seconds.
+
+The final candidate run at `fcf7e99d3ca9f52bbfe88e0206ae58a55fd2cfd8` used four pytest workers and included the corrected recovery test. All 4,744 tests passed with nine warnings, zero failures, zero errors and zero skips in 1,002.64 seconds. The warnings include the existing TestClient and Pydantic notices and the intentional malformed serialization fixture.
+
 The frozen and final candidate frontend suites each passed 982 tests with zero failures, cancellations or skips. The runs took 68.57 and 101.90 seconds respectively. TypeScript and both production builds passed, and the build output directories matched byte for byte. The unit runner emitted the existing Zustand storage notice. Each build emitted 15 dependency directive notices and one chunk-size warning. The focused candidate authorization, margin, receipt, worker and restart tests passed 37 checks in 208.21 seconds with one TestClient deprecation warning.
 
 ## Browser acceptance
