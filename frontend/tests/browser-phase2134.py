@@ -70,9 +70,9 @@ async def acceptance(page, report, _choose_mode, capture, passed):
     await expect(comparison).to_be_visible(timeout=20000)
     await expect(comparison.get_by_role("rowheader", name="event time · funding paid", exact=False)).to_be_visible()
     await comparison.get_by_text("Stress market evidence", exact=True).click()
-    await comparison.get_by_role("region", name="Stress evidence for xyz:GOLD").get_by_text(
-        "Five supervisory recommendations", exact=True).click()
-    await expect(comparison.get_by_text("Predictive SHADOW", exact=False).first).to_be_visible()
+    market = comparison.get_by_role("region", name="Stress evidence for xyz:GOLD")
+    await market.get_by_text("Five supervisory recommendations", exact=True).click()
+    await expect(market.get_by_text("Predictive SHADOW", exact=False)).to_be_visible()
     await comparison.get_by_text("Three observational advisers", exact=True).click()
     await expect(comparison.get_by_text("Quote Economics · unsupported", exact=False).first).to_be_visible()
     await capture("generalized-stress", ".generalizedPortfolio", anchor=comparison, viewports=((390, 844), (1440, 1000)))
