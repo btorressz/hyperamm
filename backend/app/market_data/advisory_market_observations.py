@@ -5,7 +5,7 @@ import asyncio
 from contextlib import nullcontext
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 from time import monotonic
 from typing import Literal
@@ -26,18 +26,17 @@ from .market_universe_discovery import (
 from .models import utcnow
 from .provider_budget import ProviderWaiters
 from .public_perp_financials import (
-    HYPERLIQUID_INTERVAL_SECONDS, collateral_matches, context_binding, context_row_error,
-    has_quote_unit_claim, hourly_funding_rate, public_price,
+    HYPERLIQUID_EPOCH, HYPERLIQUID_INTERVAL_SECONDS, MAX_BOOK_AGE, collateral_matches,
+    context_binding, context_row_error, has_quote_unit_claim, hourly_funding_rate,
+    provider_event_time, public_price,
 )
 
 HISTORY_HOURS = 24
-MAX_BOOK_AGE = timedelta(seconds=10)
 MAX_SOURCE_SKEW = timedelta(seconds=10)
 CURRENT_MAX_AGE = timedelta(seconds=30)
 REQUEST_BUDGET_SECONDS = 12
 MAX_CONCURRENT_MARKETS = 3
 CACHE_CAPACITY = 64
-EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 Operation = Literal["metaAndAssetCtxs", "l2Book", "fundingHistory"]
 Status = Literal["AVAILABLE", "INSUFFICIENT_DATA", "STALE", "UNSUPPORTED", "ERROR"]
@@ -136,14 +135,8 @@ def _exact(value, *, positive=False, nonnegative=False):
     return result
 
 
-def _time_ms(value):
-    if type(value) is not int or not 0 < value <= 253402300799999:
-        raise ValueError("invalid provider timestamp")
-    return EPOCH + timedelta(milliseconds=value)
-
-
 def _epoch_ms(timestamp):
-    delta = timestamp - EPOCH
+    delta = timestamp - HYPERLIQUID_EPOCH
     return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
 
 
@@ -214,7 +207,7 @@ def _book(raw, identity, captured_at, current_at):
         raise DiscoveryFailure("NETWORK_MISMATCH")
     if raw.get("dex", identity.dex) != identity.dex:
         raise DiscoveryFailure("NAMESPACE_CONFLICT")
-    observed_at = _time_ms(raw.get("time"))
+    observed_at = provider_event_time(raw.get("time"))
     if (not timedelta(0) <= captured_at - observed_at < MAX_BOOK_AGE
             or abs(observed_at - current_at) > MAX_SOURCE_SKEW):
         raise ValueError("book event time is stale, future-dated or misaligned")
@@ -247,7 +240,7 @@ def _history(raw, identity, captured_at, start, end):
             raise DiscoveryFailure("NETWORK_MISMATCH")
         if row.get("dex", identity.dex) != identity.dex:
             raise DiscoveryFailure("NAMESPACE_CONFLICT")
-        at = _time_ms(row.get("time"))
+        at = provider_event_time(row.get("time"))
         if not start <= _epoch_ms(at) <= end or at > captured_at:
             raise ValueError("funding history outside requested time range")
         # This endpoint returns realized one-hour rates, under the same
