@@ -256,7 +256,9 @@ def _normalize(raw, *, records, collateral_index, observed_at, scoped_fingerprin
             if scoped_fingerprint is not None and error in {"NETWORK_MISMATCH", "NAMESPACE_CONFLICT"}:
                 return Capture(observed_at, error="METADATA_CHANGED")
             rows.append(ContextRow({}, (), error))
-        elif has_quote_unit_claim(row):
+        elif has_quote_unit_claim(row) or (
+            scoped_fingerprint is not None and has_quote_unit_claim(raw[0]["universe"][record.universe_index])
+        ):
             # Unsupported denomination claims cannot establish comparable prices.
             rows.append(ContextRow({}, (), "QUOTE_UNIT_MISMATCH"))
         else:

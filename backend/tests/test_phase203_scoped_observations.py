@@ -152,6 +152,7 @@ async def test_material_context_metadata_conflict_retires_scope(scoped, change):
 
 @pytest.mark.parametrize("failure, quality", [
     ("short_context", "INVALID"), ("malformed_precision", "INVALID"), ("quote_claim", "UNSUPPORTED"),
+    ("metadata_quote_claim", "UNSUPPORTED"),
     ("provider", "ERROR"),
 ])
 async def test_unqualified_context_never_publishes_values(scoped, failure, quality):
@@ -163,6 +164,8 @@ async def test_unqualified_context_never_publishes_values(scoped, failure, quali
         raw[0]["universe"][1]["szDecimals"] = True
     elif failure == "quote_claim":
         raw[1][1]["quoteUnit"] = "USD"
+    elif failure == "metadata_quote_claim":
+        raw[0]["universe"][1]["quoteUnit"] = "USD"
     else:
         raw = DiscoveryFailure("UPSTREAM_ERROR")
     scoped.provider.contexts[""] = raw
