@@ -270,7 +270,13 @@ def main(args):
                 expect(page.get_by_role("combobox", name="Namespace")).to_have_count(0)
                 discovery = page.request.get(origin + "/api/v1/market-universe/namespaces")
                 assert discovery.ok and discovery.json()["error"] == "DISABLED"
-                passed("Recovery review keeps Market Explorer and scoped provider reads disabled")
+                observation = page.request.post(origin + "/api/v1/market-universe/scoped-observations", data={
+                    "network": "MAINNET", "include_book": True,
+                    "selections": [{"dex": "", "instrument_name": "BTC",
+                                    "generation_id": "0" * 32, "metadata_fingerprint": "0" * 64}],
+                })
+                assert observation.status == 403 and observation.json()["code"] == "RESTORE_REVIEW_REQUIRED"
+                passed("Recovery review keeps Market Explorer, scoped discovery and selected public observations disabled")
                 page.goto(origin + "/#/risk")
                 expect(page.get_by_role("button", name="Resume", exact=True)).to_have_count(0)
                 page.get_by_role("button", name="Immediately activate manual kill switch").click()
