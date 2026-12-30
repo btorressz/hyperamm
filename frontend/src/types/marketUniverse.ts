@@ -1,3 +1,5 @@
+import type { FinancialObservation, ObservedMarginPolicy } from './marketRisk';
+
 export type MarketUniverseNetwork = 'MAINNET' | 'TESTNET';
 export type MarketUniverseAvailability = 'AVAILABLE' | 'PARTIAL' | 'STALE' | 'UNAVAILABLE' | 'DISABLED';
 export type MarketUniverseError =
@@ -72,10 +74,11 @@ export interface ScopedMarketGeneration {
   inventory_generation_id: string | null;
   inventory_fingerprint?: string | null;
   network: MarketUniverseNetwork;
-  scope: 'NAMESPACE_INVENTORY' | 'NAMESPACE_METADATA';
+  scope: 'NAMESPACE_INVENTORY' | 'NAMESPACE_METADATA' | 'RETAINED_MARKETS';
   dex: string | null;
   created_at: string;
   expires_at: string;
+  observed_at?: string | null;
   source_fingerprint: string | null;
   inventory_complete: boolean;
   namespace_metadata_complete: boolean | null;
@@ -90,9 +93,12 @@ export interface ScopedMarketPage<Row> extends ReadOnlyDiscovery {
   records: Row[];
   next_cursor: string | null;
   total_count: number | null;
+  retained_count?: number | null;
+  match_count?: number | null;
   qualified_count: number;
   page_complete: boolean;
   error: string | null;
+  searched_scopes?: ScopedMarketGeneration[];
 }
 
 export interface MarketNamespace {
@@ -108,6 +114,12 @@ export interface ScopedMarketRecord {
   trading_state: 'UNKNOWN' | 'DELISTED' | 'HALTED' | 'PAUSED';
   changes: string[];
   research_payoff?: 'LINEAR_HYPOTHETICAL' | 'UNSUPPORTED';
+  financial?: {
+    collateral_token_index: number | null;
+    collateral_status: 'UNRESOLVED' | 'UNAVAILABLE' | 'UNSUPPORTED';
+    margin: ObservedMarginPolicy;
+    margin_status: 'SOURCE_OBSERVED' | 'UNAVAILABLE' | 'UNSUPPORTED';
+  };
 }
 
 export interface DiscoveryPageRequest {
@@ -115,11 +127,27 @@ export interface DiscoveryPageRequest {
   network?: MarketUniverseNetwork;
   cursor?: string;
   expectedGenerationId?: string;
+  search?: string;
 }
 
-export interface ScopedMarketPageRequest extends DiscoveryPageRequest {
+export interface ScopedMarketQuery {
+  search?: string;
+  exactIdentity?: string;
+  instrumentType?: MarketUniverseIdentity['instrument_type'];
+  listing?: 'LISTED' | 'DELISTED';
+  metadataStatus?: 'CURRENT' | 'UNAVAILABLE';
+  tradingState?: ScopedMarketRecord['trading_state'] | 'RESTRICTED';
+  researchPayoff?: NonNullable<ScopedMarketRecord['research_payoff']>;
+  lifecycle?: 'CHANGED' | 'NEWLY_LISTED' | 'DELISTED' | 'ASSET_INDEX_CHANGED' | 'PRECISION_CHANGED' |
+    'COLLATERAL_CHANGED' | 'MARGIN_CHANGED' | 'HALTED' | 'PAUSED' | 'TRADING_STATE_CHANGED';
+  sort?: 'CANONICAL' | 'ASSET_INDEX' | 'SIZE_DECIMALS';
+  direction?: 'ASC' | 'DESC';
+}
+
+export interface ScopedMarketPageRequest extends DiscoveryPageRequest, ScopedMarketQuery {
   dex: string;
   inventoryGenerationId?: string;
+  coverage?: 'RETAINED';
 }
 
 export interface ScopedObservationSelection {
@@ -135,6 +163,7 @@ export interface MarketCapabilityDecision {
   reason: string;
   evaluated_at: string;
   valid_until: string | null;
+  evidence?: string[];
 }
 
 export interface MarketCapabilityEvidence {
@@ -149,6 +178,7 @@ export interface MarketCapabilityEvidence {
   evaluated_at: string;
   valid_until: string;
   financial_valid_until: string | null;
+  financial_source?: FinancialObservation | null;
   decisions: Record<MarketCapability, MarketCapabilityDecision>;
   readiness: {
     metadata: string;
